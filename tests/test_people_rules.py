@@ -332,3 +332,22 @@ def test_moving_the_chambers_only_tells_control():
 	other = next(s for s in g.ships.values() if s.id != g.council_chambers_ship)
 	change = council.relocate(g, president, other)
 	assert [n.target for n in change.notices] == [CONTROL]
+
+
+def test_notes_go_to_players_aboard_the_same_ship():
+	g = galaxy()
+	sender, friend = aboard(g, "0100"), aboard(g, "0100", "0002")
+	far = aboard(g, "0200", "0003")
+	readback, [notice] = pl.note(g, sender, friend, "Meet me\nin the hangar")
+	assert notice.target == PDA and notice.id == friend.id and notice.ping
+	assert notice.text == "**Note from <@1>:**\n> Meet me\n> in the hangar"
+	assert readback.startswith("Note sent to <@2>:")
+	with pytest.raises(GameError, match="isn't aboard the Aegis"):
+		pl.note(g, sender, far, "hi")
+	with pytest.raises(GameError, match="yourself"):
+		pl.note(g, sender, sender, "hi")
+	_, [notice] = pl.note(g, None, far, "From above")  # control: anyone, anywhere
+	assert notice.text.startswith("**Note from Control:**")
+	sender.location = LOCATION_BRIG
+	with pytest.raises(GameError, match="aboard a ship"):
+		pl.note(g, sender, friend, "hi")

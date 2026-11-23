@@ -61,6 +61,7 @@ PLAYER_COMMANDS = {
 	"removeobserver",
 	"loadunit",
 	"unloadunit",
+	"note",
 }
 GM_COMMANDS = {
 	"addresource",

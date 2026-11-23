@@ -8,7 +8,14 @@ from discord.ext import commands
 from adama import channels as ch
 from adama import discord_ops as ops
 from adama.bot import AdamaBot, defer, reply
-from adama.cogs._shared import WHERE_SHIP, player_of, ship_named
+from adama.cogs._shared import (
+	WHERE_SHIP,
+	WHERE_SHIP_OR_PDA,
+	choices,
+	player_of,
+	ship_for_channel,
+	ship_named,
+)
 from adama.models.galaxy import Galaxy
 from adama.models.player import LOCATION_COMBAT, Player
 from adama.perms import UserError, control_only, is_gm
@@ -114,6 +121,64 @@ class PlayerCommands(commands.Cog):
 		else:
 			text = rules.locate(galaxy, player_of(galaxy, interaction.user), target)
 		await reply(interaction, text, ephemeral=True)
+
+	async def note_autocomplete(self, interaction: discord.Interaction, current: str):
+		"""The players aboard the user's ship (control: every living player)."""
+		guild = interaction.guild
+		assert guild is not None
+		galaxy = self.galaxies.get(guild.id)
+		sender = galaxy.player_by_user(interaction.user.id)
+		if is_gm(interaction.user, self.roles):
+			targets = [p for p in galaxy.players.values() if not p.dead]
+		elif sender is None or sender.location in ("", LOCATION_COMBAT, "brig"):
+			targets = []
+		else:
+			targets = [
+				p
+				for p in galaxy.players.values()
+				if p.location == sender.location and p.id != sender.id and not p.dead
+			]
+
+		def name(p: Player) -> str:
+			member = guild.get_member(p.discord_user_id)
+			return member.display_name if member else f"player {p.id}"
+
+		return choices([(name(p), p.id) for p in targets], current)
+
+	@app_commands.command(
+		name="note",
+		extras=WHERE_SHIP_OR_PDA,
+		description="Send a private note to a player aboard your ship (it arrives in their PDA)",
+	)
+	@app_commands.describe(
+		player="A player aboard your ship", message="What the note says"
+	)
+	@app_commands.autocomplete(player=note_autocomplete)
+	async def note(
+		self,
+		interaction: discord.Interaction,
+		player: str,
+		message: app_commands.Range[str, 1, 1500],
+	):
+		guild = interaction.guild
+		assert guild is not None
+		gm = is_gm(interaction.user, self.roles)
+		async with self.galaxies.lock(guild.id):
+			galaxy = self.galaxies.get(guild.id)
+			target = galaxy.players.get(player.strip())
+			if target is None:
+				raise UserError("Pick a player from the list.")
+			sender = None if gm else player_of(galaxy, interaction.user)
+			if sender is not None:
+				in_pda = interaction.channel_id == sender.pda_channel_id
+				found = ship_for_channel(galaxy, interaction.channel_id)
+				if not in_pda and (found is None or found[0].id != sender.location):
+					raise UserError(
+						"Send notes from your PDA, or the hangar or bridge of your ship."
+					)
+			readback, notices = rules.note(galaxy, sender, target, message)
+			await ops.post_notices(guild, galaxy, notices)
+		await reply(interaction, readback, ephemeral=True)
 
 	@app_commands.command(
 		name="teleportplayer",

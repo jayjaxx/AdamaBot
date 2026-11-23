@@ -376,3 +376,30 @@ def locate_for_control(galaxy: Galaxy, target: Player) -> str:
 	if target.location == LOCATION_BRIG:
 		return f"{mention(target)} is in the brig aboard the {there.name} ({coords})."
 	return f"{mention(target)} is aboard the {there.name} ({coords})."
+
+
+def note(
+	galaxy: Galaxy, sender: Player | None, target: Player, text: str
+) -> tuple[str, list[Notice]]:
+	"""/note: a private message to a player aboard the same ship, delivered to their
+	PDA. `sender` is None when control sends it (to anyone, anywhere). Returns the
+	sender's readback and the notice."""
+	text = text.strip()
+	if not text:
+		raise GameError("The note is empty.")
+	if target.dead:
+		raise GameError(f"{mention(target)} is dead.")
+	if sender is not None:
+		if target.id == sender.id:
+			raise GameError("You can't send a note to yourself.")
+		ship = current_ship(galaxy, sender)
+		if ship is None or sender.location in (LOCATION_BRIG, LOCATION_COMBAT):
+			raise GameError("You can only send notes while aboard a ship.")
+		if target.location != sender.location:
+			raise GameError(f"{mention(target)} isn't aboard the {ship.name}.")
+	quoted = "\n".join(f"> {line}" for line in text.splitlines())
+	by = mention(sender) if sender else "Control"
+	return (
+		f"Note sent to {mention(target)}:\n{quoted}",
+		[Notice(PDA, f"**Note from {by}:**\n{quoted}", target.id, ping=True)],
+	)

@@ -47,6 +47,7 @@ def ship_for_channel(galaxy: Galaxy, channel_id: int | None) -> tuple[Ship, str]
 WHERE_SHIP = {"where": "hangar or bridge"}
 WHERE_BRIDGE = {"where": "bridge, crew only"}
 WHERE_SHIP_CREW = {"where": "hangar or bridge, crew only"}
+WHERE_SHIP_OR_PDA = {"where": "PDA, hangar or bridge"}
 WHERE_SHIP_UNIT_CREW = {"where": "hangar or bridge, crew of the unit's ship"}
 # Hangar commands also work on the bridge (which only crew can see).
 HANGAR_OR_BRIDGE = (ch.SHIP_HANGAR, ch.SHIP_BRIDGE)
