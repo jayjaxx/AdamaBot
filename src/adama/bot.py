@@ -31,6 +31,9 @@ BRIGGED_COMMANDS = {"status", "roll", "control", "help"}
 DEAD_COMMANDS = {"control", "help"}
 # After /endgame, for everyone (control included).
 ENDED_COMMANDS = {"status", "control"} | STARTING_GAMES_COMMANDS
+# Commands that work in any channel (DMs, VCs and channels ADAMA didn't make
+# included) and in any game state. Dead, brigged and destroyed-ship rules still apply.
+ANYWHERE_COMMANDS = {"roll"}
 
 
 def restricted_reason(dead: bool, brigged: bool, command: str | None) -> str | None:
@@ -170,10 +173,15 @@ async def refuse(interaction: discord.Interaction, text: str) -> None:
 
 class AdamaTree(app_commands.CommandTree):
 	async def interaction_check(self, interaction: discord.Interaction) -> bool:
+		command = interaction.command.name if interaction.command else None
+		anywhere = command in ANYWHERE_COMMANDS
 		if interaction.guild is None:
+			if anywhere:
+				await defer(interaction, ephemeral=False)
+				return True
 			await refuse(interaction, "ADAMA commands only work in a server.")
 			return False
-		if is_blind(interaction):
+		if is_blind(interaction) and not anywhere:
 			await refuse(interaction, "ADAMA doesn't take commands in this channel.")
 			return False
 		if (
@@ -186,11 +194,10 @@ class AdamaTree(app_commands.CommandTree):
 		if not isinstance(bot, AdamaBot):
 			return True
 		galaxy = bot.container.services.galaxy.get(interaction.guild.id)
-		if not is_known_channel(galaxy, interaction.channel_id):
+		if not anywhere and not is_known_channel(galaxy, interaction.channel_id):
 			await refuse(interaction, "ADAMA doesn't take commands in this channel.")
 			return False
-		command = interaction.command.name if interaction.command else None
-		if galaxy.state == STATE_ENDED:
+		if galaxy.state == STATE_ENDED and not anywhere:
 			if command not in ENDED_COMMANDS:
 				await refuse(
 					interaction,
@@ -280,7 +287,9 @@ class AdamaBot(commands.Bot):
 			await self.load_extension(ext)
 
 		for command in self.tree.get_commands():
-			command.allowed_contexts = app_commands.AppCommandContext(guild=True)
+			command.allowed_contexts = app_commands.AppCommandContext(
+				guild=True, dm_channel=command.name in ANYWHERE_COMMANDS
+			)
 			hide_from_players(command)
 
 		if self.config.discord.DEV_GUILD_IDS:

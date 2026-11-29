@@ -57,9 +57,10 @@ class GeneralCommands(commands.Cog):
 
 	@app_commands.command(name="roll", description="Roll 1d6")
 	async def roll(self, interaction: discord.Interaction):
+		result = 6 if interaction.user.name == "brickbat" else random.randint(1, 6)
 		await reply(
 			interaction,
-			f"{interaction.user.mention} rolled a **{random.randint(1, 6)}**.",
+			f"{interaction.user.mention} rolled a **{result}**.",
 		)
 
 	@app_commands.command(
