@@ -263,11 +263,12 @@ def back_online_alert(galaxy: Galaxy, countdowns_cancelled: bool) -> str | None:
 	return text
 
 
-def shutdown_alert(galaxy: Galaxy) -> str:
-	"""Everyone is pinged only while a game is being set up or played."""
-	if galaxy.state in (STATE_INITIALIZING, STATE_IN_PROGRESS):
-		return f"@everyone {SHUTDOWN_ALERT}"
-	return SHUTDOWN_ALERT
+def shutdown_alert(galaxy: Galaxy) -> str | None:
+	"""Pings everyone while a game is being set up or played (None otherwise: no
+	message is sent, as there's no game to interrupt)."""
+	if galaxy.state not in (STATE_INITIALIZING, STATE_IN_PROGRESS):
+		return None
+	return f"@everyone {SHUTDOWN_ALERT}"
 
 
 class AdamaBot(commands.Bot):
@@ -311,17 +312,20 @@ class AdamaBot(commands.Bot):
 		logger.info(describe_command(interaction, "done"))
 
 	async def announce_shutdown(self) -> None:
-		"""Posts in each server's #control-broadcasts that the bot is going down, pinging
-		everyone if a game is being set up or played."""
+		"""Posts in #control-broadcasts that the bot is going down, pinging everyone, in
+		each server where a game is being set up or played."""
 		everyone = discord.AllowedMentions(everyone=True)
 		for guild in self.guilds:
 			galaxy = self.container.services.galaxy.get(guild.id)
+			text = shutdown_alert(galaxy)
+			if text is None:
+				continue
 			channel_id = galaxy.discord.channels.get(ch.CONTROL_BROADCASTS)
 			channel = guild.get_channel(channel_id) if channel_id else None
 			if not isinstance(channel, discord.TextChannel):
 				continue
 			try:
-				await channel.send(shutdown_alert(galaxy), allowed_mentions=everyone)
+				await channel.send(text, allowed_mentions=everyone)
 			except discord.HTTPException:
 				logger.warning("Couldn't post the shutdown alert in %s", guild.name)
 

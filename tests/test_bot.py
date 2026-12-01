@@ -489,7 +489,7 @@ def test_only_status_and_control_work_after_the_game_ends():
 	assert not {"travel", "endturn", "help", "lockdown"} & ENDED_COMMANDS
 
 
-def test_shutdown_pings_everyone_only_during_a_game():
+def test_shutdown_alert_only_during_a_game():
 	from adama.bot import shutdown_alert
 	from adama.models.galaxy import (
 		STATE_ENDED,
@@ -499,10 +499,10 @@ def test_shutdown_pings_everyone_only_during_a_game():
 	)
 
 	for state in (STATE_INITIALIZING, STATE_IN_PROGRESS):
-		assert shutdown_alert(Galaxy(1, state=state)).startswith("@everyone ")
-	for state in (STATE_IDLE, STATE_ENDED):
 		text = shutdown_alert(Galaxy(1, state=state))
-		assert "@everyone" not in text and "shutting down" in text
+		assert text is not None and text.startswith("@everyone ")
+	for state in (STATE_IDLE, STATE_ENDED):
+		assert shutdown_alert(Galaxy(1, state=state)) is None
 
 
 def test_every_call_links_to_where_the_problem_is():
