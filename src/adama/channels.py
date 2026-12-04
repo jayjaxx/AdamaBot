@@ -41,6 +41,7 @@ COUNCIL_NOTES = "council_notes"
 NEWSCASTS = "newscasts"
 CONTROL_BROADCASTS = "control_broadcasts"
 VC_FLEET_ANNOUNCEMENTS = "vc_fleet_announcements"
+VC_NEWS_BROADCASTS = "vc_news_broadcasts"
 COUNCIL_CHAMBERS = "council_chambers"
 VC_COUNCIL_CHAMBERS = "vc_council_chambers"
 BRIG = "brig"
@@ -100,6 +101,13 @@ CHANNELS = [
 	ChannelSpec(
 		VC_FLEET_ANNOUNCEMENTS,
 		"Fleet Announcements",
+		VOICE,
+		CAT_FLEET,
+		cleared_on_init=True,
+	),
+	ChannelSpec(
+		VC_NEWS_BROADCASTS,
+		"News Broadcasts",
 		VOICE,
 		CAT_FLEET,
 		cleared_on_init=True,

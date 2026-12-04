@@ -193,6 +193,8 @@ class EndTurn:
 	notices: list[Notice]
 	healed: list[Player] = field(default_factory=list)
 	unsealed: bool = False
+	# Players whose council or News Broadcasts permit wore off.
+	unpermitted: list[Player] = field(default_factory=list)
 
 
 def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
@@ -250,6 +252,29 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 	galaxy.council_sealed = False
 	galaxy.end_turn_warned = False
 
+	# Permits to speak last until the end of the turn.
+	unpermitted = []
+	for player in galaxy.players.values():
+		lost = [
+			where
+			for where, held in (
+				("the council chambers", player.permitted),
+				("News Broadcasts", player.broadcast_permitted),
+			)
+			if held
+		]
+		if not lost:
+			continue
+		player.permitted = player.broadcast_permitted = False
+		unpermitted.append(player)
+		notices.append(
+			Notice(
+				PDA,
+				f"Your permission to speak in {' and '.join(lost)} has worn off.",
+				player.id,
+			)
+		)
+
 	healed = []
 	for player in galaxy.players.values():
 		aboard = healing_ship(galaxy, player) if player.wounded else None
@@ -271,7 +296,7 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 		reminder = start_of_turn_reminder(ship)
 		if reminder is not None and not ship.destroyed:
 			notices.append(reminder)
-	return EndTurn(True, notices, healed, unsealed)
+	return EndTurn(True, notices, healed, unsealed, unpermitted)
 
 
 def add_morale(galaxy: Galaxy, target: str, amount: int) -> list[Notice]:

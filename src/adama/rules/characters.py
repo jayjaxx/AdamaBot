@@ -23,7 +23,9 @@ STORED_FIELDS = (
 	"councillor",
 	"first_responder",
 	"battlemap_observer",
+	"press",
 	"permitted",
+	"broadcast_permitted",
 	"location",
 	"combat_origin_ship",
 	"combat_coordinates",
@@ -33,7 +35,9 @@ OFFICE_FLAGS = (
 	"councillor",
 	"first_responder",
 	"battlemap_observer",
+	"press",
 	"permitted",
+	"broadcast_permitted",
 )
 
 

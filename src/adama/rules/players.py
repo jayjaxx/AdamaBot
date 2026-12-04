@@ -123,6 +123,7 @@ def start_game(
 			president=roles.PRESIDENT in member.role_names,
 			councillor=roles.COUNCILLOR in member.role_names,
 			first_responder=roles.FIRST_RESPONDER in member.role_names,
+			press=roles.PRESS in member.role_names,
 			wolf=member.user_id in galaxy.lobby_wolves,
 		)
 		galaxy.players[player.id] = player
@@ -277,7 +278,8 @@ def travel(galaxy: Galaxy, player: Player, destination: str) -> list[Notice]:
 	if not in_combat:
 		if origin.isolated:
 			raise GameError(sentence(isolation(origin.name)))
-		if coords.locked_down:
+		# The press may travel between ships during a lockdown.
+		if coords.locked_down and not player.press:
 			raise GameError(
 				f"{origin.coordinates} is in lockdown: nobody can travel between ships."
 			)

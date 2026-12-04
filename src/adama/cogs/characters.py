@@ -7,7 +7,13 @@ from discord.ext import commands
 from adama import channels as ch
 from adama import discord_ops as ops
 from adama.bot import AdamaBot, defer, reply
-from adama.cogs._shared import PRESIDENT_ONLY, choices, player_of, ship_named
+from adama.cogs._shared import (
+	PRESIDENT_ONLY,
+	PRESIDENT_OR_PRESS,
+	choices,
+	player_of,
+	ship_named,
+)
 from adama.models.galaxy import STATE_INITIALIZING, Galaxy
 from adama.models.player import Player
 from adama.perms import UserError, control_only, is_gm
@@ -22,11 +28,20 @@ GM = {"gm": True}
 OFFICE_CHOICES = [
 	app_commands.Choice(name="president", value=council_rules.PRESIDENT),
 	app_commands.Choice(name="councillor", value=council_rules.COUNCILLOR),
+	app_commands.Choice(name="press", value=council_rules.PRESS),
 ]
+WHERE_CHOICES = [
+	app_commands.Choice(name="council chambers", value=council_rules.CHAMBERS),
+	app_commands.Choice(name="News Broadcasts", value=council_rules.BROADCASTS),
+]
+WHERE_HELP = (
+	"Council chambers or News Broadcasts (default: your office's; control and anyone "
+	"who is both must choose)"
+)
 
 
 class CharacterCommands(commands.Cog):
-	"""Wounds, death, the brig and the council."""
+	"""Wounds, death, the brig, the council and the press."""
 
 	def __init__(self, bot: AdamaBot):
 		self.bot = bot
@@ -302,38 +317,67 @@ class CharacterCommands(commands.Cog):
 				sync=change.resync,
 			)
 
+	def _permit_change(
+		self,
+		interaction: discord.Interaction,
+		galaxy: Galaxy,
+		member: discord.Member,
+		where: str | None,
+		given: bool,
+	) -> council_rules.CouncilChange:
+		"""/permit or /gag, in the chambers (president) or News Broadcasts (press)."""
+		actor = self.president(interaction)
+		target = player_of(galaxy, member)
+		if council_rules.permit_where(actor, where) == council_rules.CHAMBERS:
+			change = council_rules.permit if given else council_rules.gag
+			return change(galaxy, actor, target)
+		change = (
+			council_rules.permit_broadcast if given else council_rules.gag_broadcast
+		)
+		return change(actor, target)
+
 	@app_commands.command(
 		name="permit",
-		extras=PRESIDENT_ONLY,
-		description="President: let a player speak in the chambers",
+		extras=PRESIDENT_OR_PRESS,
+		description="President or Press: let a player speak in the chambers or News Broadcasts until the end of the turn",
 	)
-	async def permit(self, interaction: discord.Interaction, player: discord.Member):
+	@app_commands.describe(where=WHERE_HELP)
+	@app_commands.choices(where=WHERE_CHOICES)
+	async def permit(
+		self,
+		interaction: discord.Interaction,
+		player: discord.Member,
+		where: str | None = None,
+	):
 		assert interaction.guild is not None
 		async with self.galaxies.lock(interaction.guild.id):
 			galaxy = self.galaxy(interaction)
-			change = council_rules.permit(
-				galaxy, self.president(interaction), player_of(galaxy, player)
-			)
+			change = self._permit_change(interaction, galaxy, player, where, True)
 			await self.finish(
 				interaction,
 				galaxy,
 				change.notices,
-				f"{player.mention} may speak.",
+				f"{player.mention} may speak until the end of the turn.",
 				sync=change.resync,
 			)
 
 	@app_commands.command(
 		name="gag",
-		extras=PRESIDENT_ONLY,
-		description="President: stop a permitted player speaking in the chambers",
+		extras=PRESIDENT_OR_PRESS,
+		description="President or Press: stop a permitted player speaking in the chambers or News Broadcasts",
 	)
-	async def gag(self, interaction: discord.Interaction, player: discord.Member):
+	@app_commands.describe(where=WHERE_HELP)
+	@app_commands.choices(where=WHERE_CHOICES)
+	async def gag(
+		self,
+		interaction: discord.Interaction,
+		player: discord.Member,
+		where: str | None = None,
+	):
 		assert interaction.guild is not None
 		async with self.galaxies.lock(interaction.guild.id):
 			galaxy = self.galaxy(interaction)
-			change = council_rules.gag(
-				galaxy, self.president(interaction), player_of(galaxy, player)
-			)
+			change = self._permit_change(interaction, galaxy, player, where, False)
 			await self.finish(
 				interaction,
 				galaxy,
@@ -348,6 +392,7 @@ class CharacterCommands(commands.Cog):
 		return {
 			council_rules.PRESIDENT: self.roles.PRESIDENT,
 			council_rules.COUNCILLOR: self.roles.COUNCILLOR,
+			council_rules.PRESS: self.roles.PRESS,
 			combat_rules.FIRST_RESPONDER: self.roles.FIRST_RESPONDER,
 		}[office]
 
@@ -440,7 +485,7 @@ class CharacterCommands(commands.Cog):
 
 	@app_commands.command(
 		name="depose",
-		description="Remove a player from office (leave the office out to remove both)",
+		description="Remove a player from office: president, councillor or press (leave it out to remove all)",
 		extras=GM,
 	)
 	@app_commands.choices(office=OFFICE_CHOICES)
@@ -461,6 +506,24 @@ class CharacterCommands(commands.Cog):
 			):
 				return
 			change = council_rules.depose(player_of(galaxy, player), office)
+			await self._apply(interaction, galaxy, change, done)
+
+	@app_commands.command(
+		name="setpress",
+		description="Make a player press (/depose removes it)",
+		extras=GM,
+	)
+	@control_only()
+	async def setpress(self, interaction: discord.Interaction, player: discord.Member):
+		assert interaction.guild is not None
+		async with self.galaxies.lock(interaction.guild.id):
+			galaxy = self.galaxy(interaction)
+			done = f"{player.mention} is now press."
+			if await self._lobby_offices(
+				interaction, galaxy, player, [council_rules.PRESS], True, done
+			):
+				return
+			change = council_rules.elect(player_of(galaxy, player), council_rules.PRESS)
 			await self._apply(interaction, galaxy, change, done)
 
 	async def _first_responder(

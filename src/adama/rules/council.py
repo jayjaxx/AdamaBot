@@ -1,4 +1,5 @@
-"""The council: the president's chambers commands, and elections."""
+"""The council and the press: the president's chambers commands, the press's News
+Broadcasts permits, and elections."""
 
 from dataclasses import dataclass, field
 
@@ -10,7 +11,14 @@ from adama.rules.players import mention
 
 PRESIDENT = "president"
 COUNCILLOR = "councillor"
-OFFICES = (PRESIDENT, COUNCILLOR)
+PRESS = "press"
+# Offices /depose removes; with no office named, it removes all of them.
+OFFICES = (PRESIDENT, COUNCILLOR, PRESS)
+COUNCIL_OFFICES = (PRESIDENT, COUNCILLOR)
+
+# Where /permit and /gag apply.
+CHAMBERS = "chambers"
+BROADCASTS = "broadcasts"
 
 
 @dataclass
@@ -136,7 +144,13 @@ def permit(galaxy: Galaxy, player: Player | None, target: Player) -> CouncilChan
 		raise GameError(f"{mention(target)} is already permitted.")
 	target.permitted = True
 	return CouncilChange(
-		[Notice(PDA, "You may now speak in the council chambers.", target.id)],
+		[
+			Notice(
+				PDA,
+				"You may now speak in the council chambers until the end of the turn.",
+				target.id,
+			)
+		],
 		[target],
 	)
 
@@ -154,14 +168,77 @@ def gag(galaxy: Galaxy, player: Player | None, target: Player) -> CouncilChange:
 	)
 
 
+def _press(player: Player | None) -> None:
+	if player is not None and not player.press:
+		raise GameError("Only the press can do this.")
+
+
+def permit_broadcast(player: Player | None, target: Player) -> CouncilChange:
+	"""The press (or control, `player` None) lets anyone speak in News Broadcasts until
+	the end of the turn."""
+	_press(player)
+	if target.dead:
+		raise GameError(f"{mention(target)} is dead.")
+	if target.press:
+		raise GameError(f"{mention(target)} is press and may always speak.")
+	if target.broadcast_permitted:
+		raise GameError(f"{mention(target)} is already permitted.")
+	target.broadcast_permitted = True
+	return CouncilChange(
+		[
+			Notice(
+				PDA,
+				"You may now speak in News Broadcasts until the end of the turn.",
+				target.id,
+			)
+		],
+		[target],
+	)
+
+
+def gag_broadcast(player: Player | None, target: Player) -> CouncilChange:
+	_press(player)
+	if target.press:
+		raise GameError("The press can't be gagged.")
+	if not target.broadcast_permitted:
+		raise GameError(f"{mention(target)} isn't permitted to speak.")
+	target.broadcast_permitted = False
+	return CouncilChange(
+		[Notice(PDA, "You may no longer speak in News Broadcasts.", target.id)],
+		[target],
+	)
+
+
+def permit_where(player: Player | None, where: str | None) -> str:
+	"""Where /permit or /gag applies: as given, or from the office the player holds.
+	Control, and anyone who is both president and press, must say."""
+	if where is not None:
+		return where
+	if player is None:
+		raise GameError("Choose where: the council chambers or News Broadcasts.")
+	if player.president and player.press:
+		raise GameError(
+			"You're president and press: choose where, the council chambers or News Broadcasts."
+		)
+	if player.president:
+		return CHAMBERS
+	if player.press:
+		return BROADCASTS
+	raise GameError("Only the president or the press can do this.")
+
+
 def elect(player: Player, office: str) -> CouncilChange:
-	"""/electpresident and /electcouncillor. Nobody else is deposed, and it isn't announced."""
+	"""/electpresident, /electcouncillor and /setpress. Nobody else is deposed, and it
+	isn't announced."""
 	if player.dead:
 		raise GameError(f"{mention(player)} is dead.")
 	if getattr(player, office):
 		raise GameError(f"{mention(player)} is already {office}.")
 	setattr(player, office, True)
-	player.permitted = False
+	if office in COUNCIL_OFFICES:
+		player.permitted = False  # the council may always speak in the chambers
+	else:
+		player.broadcast_permitted = False  # so may the press in News Broadcasts
 	return CouncilChange(
 		[Notice(PDA, f"You are now **{office}**.", player.id)],
 		[player],
@@ -170,7 +247,7 @@ def elect(player: Player, office: str) -> CouncilChange:
 
 
 def depose(player: Player, office: str | None) -> CouncilChange:
-	"""Removes one office, or both if none is given."""
+	"""Removes one office, or every office held if none is given."""
 	offices = [office] if office else [o for o in OFFICES if getattr(player, o)]
 	held = [o for o in offices if getattr(player, o)]
 	if not held:

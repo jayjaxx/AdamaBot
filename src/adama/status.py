@@ -215,6 +215,7 @@ def pda_status(galaxy: Galaxy, player: Player) -> str:
 			("Councillor", player.councillor),
 			("Battlemap observer", player.battlemap_observer),
 			("First responder", player.first_responder),
+			("Press", player.press),
 		)
 		if on
 	]

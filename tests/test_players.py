@@ -283,3 +283,44 @@ def test_combat_channels_per_coordinates():
 	access = player_access(galaxy, responder)
 	assert access[9001] == POST
 	assert channel(galaxy, "0100", ch.SHIP_HANGAR) not in access
+
+
+# The press
+
+
+def test_press_travel_between_ships_during_a_lockdown():
+	galaxy, [crew, press] = started(
+		member(1, "Aegis Crew"), member(2, "Aegis Crew", "Press")
+	)
+	assert press.press and not crew.press
+	galaxy.coordinates["12903"].locked_down = True
+	with pytest.raises(GameError, match="lockdown"):
+		rules.travel(galaxy, crew, "Salvador")
+	rules.travel(galaxy, press, "Salvador")
+	assert press.location == "1000"
+	# Other restrictions still apply: no combat, no isolated ships.
+	with pytest.raises(GameError, match="first responders"):
+		rules.travel(galaxy, press, "combat")
+	galaxy.ships["0100"].isolated = True
+	with pytest.raises(GameError, match="isolated"):
+		rules.travel(galaxy, press, "Aegis")
+
+
+def test_news_broadcasts_from_anywhere_press_speak():
+	galaxy, [crew, press] = started(
+		member(1, "Aegis Crew"), member(2, "Dione Crew", "Press")
+	)
+	news = static(galaxy, ch.VC_NEWS_BROADCASTS)
+	assert news in managed_channels(galaxy)
+	assert player_access(galaxy, crew)[news] == LISTEN
+	assert player_access(galaxy, press)[news] == VOICE
+	crew.broadcast_permitted = True
+	assert player_access(galaxy, crew)[news] == VOICE
+	crew.broadcast_permitted = False
+	crew.brigged = True
+	assert player_access(galaxy, crew)[news] == LISTEN
+	crew.brigged, crew.location = False, "combat"
+	crew.combat_origin_ship = "0100"
+	assert player_access(galaxy, crew)[news] == LISTEN
+	crew.dead = True
+	assert news not in player_access(galaxy, crew)

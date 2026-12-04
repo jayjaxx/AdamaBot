@@ -648,10 +648,14 @@ class ShipCommands(commands.Cog):
 				)
 				return
 			await defer(interaction, ephemeral=True)
+			resync = list(result.unpermitted)
 			if result.unsealed and galaxy.council_chambers_ship:
-				for player in galaxy.players.values():
-					if player.location == galaxy.council_chambers_ship:
-						await ops.sync_player(guild, galaxy, player)
+				resync += [
+					p
+					for p in galaxy.players.values()
+					if p.location == galaxy.council_chambers_ship and p not in resync
+				]
+			await ops.sync_players(guild, galaxy, resync)
 			await self.finish(
 				interaction,
 				galaxy,

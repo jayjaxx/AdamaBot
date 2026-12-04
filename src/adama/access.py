@@ -55,6 +55,7 @@ def managed_channels(galaxy: Galaxy) -> set[int]:
 		ch.NEWSCASTS,
 		ch.CONTROL_BROADCASTS,
 		ch.VC_FLEET_ANNOUNCEMENTS,
+		ch.VC_NEWS_BROADCASTS,
 		ch.COUNCIL_CHAMBERS,
 		ch.VC_COUNCIL_CHAMBERS,
 		ch.BRIG,
@@ -86,6 +87,12 @@ def player_access(galaxy: Galaxy, player: Player) -> dict[int, Access]:
 	give(ch.NEWSCASTS, READ_ONLY)  # the Press role posts via a role permission
 	give(ch.CONTROL_BROADCASTS, READ_ONLY)
 	give(ch.VC_FLEET_ANNOUNCEMENTS, LISTEN)
+	# Anyone may join from anywhere (the brig and combat included); press and those
+	# they permit may speak.
+	give(
+		ch.VC_NEWS_BROADCASTS,
+		VOICE if player.press or player.broadcast_permitted else LISTEN,
+	)
 	if player.president or player.councillor:
 		give(ch.SECRET_LAWS, POST if player.president else READ_ONLY)
 

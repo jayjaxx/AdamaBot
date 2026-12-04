@@ -9,7 +9,7 @@ from discord.ext import commands
 from adama import channels as ch
 from adama import discord_ops as ops
 from adama.bot import AdamaBot, defer, reply
-from adama.cogs._shared import OFFICES, ship_for_channel
+from adama.cogs._shared import OFFICES, choices, command_offices, ship_for_channel
 from adama.models.galaxy import Galaxy
 from adama.models.player import LOCATION_COMBAT, Player
 from adama.perms import UserError, is_gm
@@ -158,32 +158,74 @@ class GeneralCommands(commands.Cog):
 			ephemeral=True,
 		)
 
+	async def controller_autocomplete(
+		self, interaction: discord.Interaction, current: str
+	):
+		"""The members who hold the control role."""
+		guild = interaction.guild
+		assert guild is not None
+		control = ops.get_control_role(guild, self.roles)
+		members = (
+			sorted(control.members, key=lambda m: m.display_name.casefold())
+			if control
+			else []
+		)
+		return choices([(m.display_name, str(m.id)) for m in members], current)
+
 	@app_commands.command(
 		name="control", description="Summon control, optionally with a message"
 	)
+	@app_commands.describe(
+		message="What you need",
+		controller="Ping one controller instead of all of control",
+	)
+	@app_commands.autocomplete(controller=controller_autocomplete)
 	async def control(
-		self, interaction: discord.Interaction, message: str | None = None
+		self,
+		interaction: discord.Interaction,
+		message: str | None = None,
+		controller: str | None = None,
 	):
 		guild = interaction.guild
 		assert guild is not None
 		galaxy = self.galaxy(interaction)
 		chat = ops.get_text(guild, galaxy, ch.CONTROL_CHAT)
 		control = ops.get_control_role(guild, self.roles)
+		picked: discord.Member | None = None
+		if controller:
+			member = (
+				guild.get_member(int(controller.strip()))
+				if controller.strip().isdigit()
+				else None
+			)
+			if member is None or control is None or control not in member.roles:
+				raise UserError("Pick a controller from the list.")
+			picked = member
 		player = galaxy.player_by_user(interaction.user.id)
 		where = f" ({location_name(galaxy, player)})" if player is not None else ""
 		channel = interaction.channel
 		link = getattr(channel, "jump_url", "a DM")
-		text = f"{control.mention if control else 'Control'}: {interaction.user.mention}{where} summons control from {link}"
+		if picked is not None:
+			ping = picked.mention
+			whom = picked.mention
+			allowed = discord.AllowedMentions(roles=False, users=[picked])
+		else:
+			ping = control.mention if control else "Control"
+			whom = "control"
+			allowed = discord.AllowedMentions(
+				roles=[control] if control else False, users=False
+			)
+		text = f"{ping}: {interaction.user.mention}{where} summons {whom} from {link}"
 		if message:
 			text += f":\n> {message}"
-		call = await chat.send(
-			text,
-			allowed_mentions=discord.AllowedMentions(
-				roles=[control] if control else False, users=False
-			),
-		)
+		call = await chat.send(text, allowed_mentions=allowed)
 		await ops.offer_call(call)
-		await reply(interaction, "Control has been summoned.", ephemeral=True)
+		done = (
+			f"{picked.display_name} has been summoned."
+			if picked is not None
+			else "Control has been summoned."
+		)
+		await reply(interaction, done, ephemeral=True)
 
 	def _lines(
 		self, *, gm: bool, office: str | None = None, groups: bool = False
@@ -200,13 +242,20 @@ class GeneralCommands(commands.Cog):
 			# A group (e.g. /station) lists each of its subcommands.
 			listed = c.commands if isinstance(c, app_commands.Group) else [c]
 			for s in listed:
-				if not gm and s.extras.get("office") != office:
+				if not gm and (
+					office not in command_offices(s.extras)
+					if office is not None
+					else command_offices(s.extras)
+				):
 					continue
 				where = s.extras.get("where")
 				tag = f" *({where})*" if where else ""
 				description = getattr(s, "description", "")
 				if office is not None:
-					description = description.removeprefix(f"{OFFICES[office][0]}: ")
+					# "President: ..." or "President or Press: ..." under its header.
+					label, sep, rest = description.partition(": ")
+					if sep and OFFICES[office][0] in label:
+						description = rest
 				lines.append(f"`/{s.qualified_name}`{tag} {description}")
 		return lines
 
@@ -219,6 +268,7 @@ class GeneralCommands(commands.Cog):
 		role_of = {
 			"president": self.roles.PRESIDENT,
 			"first_responder": self.roles.FIRST_RESPONDER,
+			"press": self.roles.PRESS,
 		}
 		return {
 			office

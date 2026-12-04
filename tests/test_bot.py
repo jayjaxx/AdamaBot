@@ -116,6 +116,7 @@ GM_COMMANDS = {
 	"endlockdown",
 	"transfercommand",
 	"setfirstresponder",
+	"setpress",
 	"unsetfirstresponder",
 	"setwolf",
 	"unsetwolf",
@@ -186,6 +187,12 @@ def test_help_lists():
 	text = help_list("players", {"president"})
 	assert "\n\n**President commands**\n`/gag` stop a permitted player" in text
 	assert text.count("summoncouncil") == 1
+	# /permit and /gag are shared with the press, and listed under both offices.
+	press = help_list("press")
+	assert press.startswith("**Press commands**\n`/gag` stop a permitted player")
+	assert "/permit" in press and "summoncouncil" not in press
+	press_role = SimpleNamespace(roles=[SimpleNamespace(name="Press")])
+	assert cog.offices_held(None, press_role) == {"press"}
 
 	office = help_list("president")
 	assert office.startswith("**President commands**") and "/roll" not in office
@@ -202,6 +209,7 @@ def test_help_lists():
 		"**ADAMA commands**",
 		"**President commands**",
 		"**First Responder commands**",
+		"**Press commands**",
 		"**Control commands**",
 		"**Control editing commands**",
 	]

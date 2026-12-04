@@ -1152,6 +1152,7 @@ async def restore_player(
 			(roles.PRESIDENT, player.president),
 			(roles.COUNCILLOR, player.councillor),
 			(roles.FIRST_RESPONDER, player.first_responder),
+			(roles.PRESS, player.press),
 		)
 		if held
 	]
@@ -1262,7 +1263,12 @@ async def set_role_permissions(
 				send_messages=True,
 				read_message_history=True,
 			)
-	for key in (ch.VC_FLEET_ANNOUNCEMENTS, ch.VC_COUNCIL_CHAMBERS, ch.VC_BRIG):
+	for key in (
+		ch.VC_FLEET_ANNOUNCEMENTS,
+		ch.VC_NEWS_BROADCASTS,
+		ch.VC_COUNCIL_CHAMBERS,
+		ch.VC_BRIG,
+	):
 		channel = get_channel(guild, galaxy, key)
 		if channel is not None:
 			await channel.set_permissions(

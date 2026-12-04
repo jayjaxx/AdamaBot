@@ -21,7 +21,7 @@ GAME_STARTER="Game Starter"  # may run /startinitialization, as may Discord admi
 PRESIDENT="President"
 COUNCILLOR="Councillor"
 FIRST_RESPONDER="First Responder"
-PRESS="Press"              # may post in #newscasts
+PRESS="Press"              # the press office: posts in #newscasts, speaks in News Broadcasts
 ```
 
 # Discord setup

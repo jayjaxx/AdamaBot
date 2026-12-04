@@ -351,3 +351,47 @@ def test_notes_go_to_players_aboard_the_same_ship():
 	sender.location = LOCATION_BRIG
 	with pytest.raises(GameError, match="aboard a ship"):
 		pl.note(g, sender, friend, "hi")
+
+
+def test_press_permit_and_gag_news_broadcasts():
+	g = galaxy()
+	press = aboard(g, "0100")
+	council.elect(press, council.PRESS)
+	guest = aboard(g, "0600", "0002")
+	assert council.permit_where(press, None) == council.BROADCASTS
+	council.permit_broadcast(press, guest)
+	assert guest.broadcast_permitted and not guest.permitted
+	with pytest.raises(GameError, match="already permitted"):
+		council.permit_broadcast(None, guest)  # control stands in
+	with pytest.raises(GameError, match="always speak"):
+		council.permit_broadcast(press, press)
+	with pytest.raises(GameError, match="Only the press"):
+		council.permit_broadcast(guest, press)
+	council.gag_broadcast(press, guest)
+	assert not guest.broadcast_permitted
+	with pytest.raises(GameError, match="isn't permitted"):
+		council.gag_broadcast(press, guest)
+
+	# Control, and anyone who is both, must choose; anyone else can't.
+	with pytest.raises(GameError, match="Choose where"):
+		council.permit_where(None, None)
+	press.president = True
+	with pytest.raises(GameError, match="president and press"):
+		council.permit_where(press, None)
+	assert council.permit_where(press, council.CHAMBERS) == council.CHAMBERS
+	with pytest.raises(GameError, match="president or the press"):
+		council.permit_where(guest, None)
+
+	change = council.depose(press, None)
+	assert not press.press and not press.president
+	assert (press, council.PRESS, False) in change.roles
+
+
+def test_press_is_kept_through_death():
+	g = galaxy()
+	p = aboard(g, "0100")
+	p.press = p.broadcast_permitted = True
+	chars.kill(g, p)
+	assert not p.press
+	chars.resurrect(g, p, g.ships["0100"])
+	assert p.press and p.broadcast_permitted

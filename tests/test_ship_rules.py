@@ -357,8 +357,13 @@ def test_end_turn_resets_the_turn():
 	elsewhere = Player(id="0002", discord_user_id=2, location="0300", wounded=True)
 	g.players = {"0001": wounded, "0002": elsewhere}
 
+	wounded.permitted = elsewhere.broadcast_permitted = True
 	result = turns.end_turn(g)
 	assert result.ended and result.unsealed and not g.council_sealed
+	# Permits to speak wear off.
+	assert result.unpermitted == [wounded, elsewhere]
+	assert not wounded.permitted and not elsewhere.broadcast_permitted
+	assert any("News Broadcasts has worn off" in n.text for n in result.notices)
 	assert (
 		not aegis.stations["0129"].exhausted
 		and not aegis.stations["0129"].units_used_this_turn

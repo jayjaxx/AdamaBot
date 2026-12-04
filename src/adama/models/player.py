@@ -34,7 +34,11 @@ class Player:
 	battlemap_observer: bool = False
 	# Runs the battlemap; may /travel to combat during a lockdown.
 	first_responder: bool = False
+	# Posts in #newscasts, speaks in News Broadcasts and may /travel during a lockdown.
+	press: bool = False
+	# May speak in the council chambers / News Broadcasts until the end of the turn.
 	permitted: bool = False
+	broadcast_permitted: bool = False
 	# GM-only, no gameplay effect.
 	wolf: bool = False
 
@@ -58,7 +62,9 @@ class Player:
 			"councillor": self.councillor,
 			"battlemap_observer": self.battlemap_observer,
 			"first_responder": self.first_responder,
+			"press": self.press,
 			"permitted": self.permitted,
+			"broadcast_permitted": self.broadcast_permitted,
 			"wolf": self.wolf,
 			"clearances": list(self.clearances),
 			"action_cards": {
@@ -84,7 +90,9 @@ class Player:
 			councillor=data["councillor"],
 			battlemap_observer=data["battlemap_observer"],
 			first_responder=data["first_responder"],
+			press=data.get("press", False),
 			permitted=data["permitted"],
+			broadcast_permitted=data.get("broadcast_permitted", False),
 			wolf=data["wolf"],
 			clearances=list(data["clearances"]),
 			action_cards={

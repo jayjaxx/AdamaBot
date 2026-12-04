@@ -53,13 +53,24 @@ WHERE_SHIP_UNIT_CREW = {"where": "hangar or bridge, crew of the unit's ship"}
 HANGAR_OR_BRIDGE = (ch.SHIP_HANGAR, ch.SHIP_BRIDGE)
 
 # Commands only an office holder can use; /help lists each office under its own header
-# and only to players who hold it.
+# and only to players who hold it. A command shared by offices lists them all
+# ("office" is then a tuple) and appears under each.
 OFFICES: dict[str, tuple[str, Callable[[Player], bool]]] = {
 	"president": ("President", lambda p: p.president),
 	"first_responder": ("First Responder", lambda p: p.first_responder),
+	"press": ("Press", lambda p: p.press),
 }
 PRESIDENT_ONLY = {"office": "president"}
 FIRST_RESPONDER_ONLY = {"office": "first_responder"}
+PRESIDENT_OR_PRESS = {"office": ("president", "press")}
+
+
+def command_offices(extras: dict) -> tuple[str, ...]:
+	"""The offices a command's extras give it (none for a command every player has)."""
+	office = extras.get("office")
+	if office is None:
+		return ()
+	return (office,) if isinstance(office, str) else tuple(office)
 
 
 def ship_here(
