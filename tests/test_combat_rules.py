@@ -421,6 +421,44 @@ def test_combat_ship_flag():
 		editing.set_combat_ship(lucas, False)
 
 
+def test_depot_flag():
+	g = galaxy()
+	assert not any(s.depot for s in g.ships.values())
+	lucas = g.ships["0600"]
+	editing.set_depot(lucas, True)
+	assert lucas.depot
+	assert type(lucas).from_dict(lucas.id, lucas.to_dict()).depot
+	with pytest.raises(GameError, match="already a depot"):
+		editing.set_depot(lucas, True)
+	editing.set_depot(lucas, False)
+	with pytest.raises(GameError, match="not a depot"):
+		editing.set_depot(lucas, False)
+
+
+def test_ship_channels_are_only_deleted_when_empty():
+	g = galaxy()
+	lucas = g.ships["0600"]
+	editing.check_channels_deletable(g, lucas)
+	player = aboard(g, "0600")
+	with pytest.raises(GameError, match="players are aboard"):
+		editing.check_channels_deletable(g, lucas)
+	player.dead = True
+	editing.check_channels_deletable(g, lucas)
+	g.brig_ship = lucas.id
+	g.council_chambers_ship = lucas.id
+	with pytest.raises(GameError, match="council chambers; it holds the brig"):
+		editing.check_channels_deletable(g, lucas)
+
+
+def test_deleted_channels_keep_only_the_crew_role():
+	g = galaxy()
+	g.discord.ship_channels["0600"] = {"category": 1, "hangar": 2, "role": 3}
+	assert not g.discord.channels_deleted("0600")
+	g.discord.ship_channels["0600"] = {"role": 3}
+	assert g.discord.channels_deleted("0600")
+	assert not g.discord.channels_deleted("0100")  # no record at all
+
+
 def test_destroying_a_ship_lists_who_is_aboard():
 	g = galaxy()
 	aboard(g, "0200", "0005")

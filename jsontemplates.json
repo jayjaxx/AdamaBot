@@ -9,6 +9,7 @@
         "isolated": false,
         "destroyed": false,
         "combat_ship": false,
+        "depot": false,
         "jumping": false,
         "morale_level": 10,
         "morale_rolled_this_turn": false,

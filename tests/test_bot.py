@@ -169,7 +169,7 @@ def test_help_lists():
 	text = help_list("players")
 	assert text.startswith("**ADAMA commands**\n")
 	assert "`/jump` *(bridge, crew only)*" in text
-	assert "`/load` *(hangar or bridge, crew only)*" in text
+	assert "`/load` *(hangar or bridge, crew only; anyone in a depot's hangar)*" in text
 	assert "`/travel` *(hangar or bridge)*" in text
 	assert "`/clearance` *(hangar or bridge, crew only)*" in text
 	assert "`/roll` Roll" in text
@@ -324,6 +324,11 @@ def test_status_views_render_every_ship():
 	assert "**Visitors aboard:** <@43>" in hangar
 	assert "- Cyclops: " in hangar and "- Blackbird: " in hangar
 	assert "Aegis" in pda_status(galaxy, galaxy.players["0001"])
+	assert "Depot resources" not in hangar
+	aegis.depot = True
+	assert "**Depot resources:** " in hangar_status(galaxy, aegis)
+	bridge = bridge_status(galaxy, aegis)
+	assert "Depot resources" not in bridge and "— Bridge" in bridge
 
 
 def test_bridge_status_never_shows_subbed_coordinates():

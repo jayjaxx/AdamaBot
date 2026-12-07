@@ -81,6 +81,7 @@ SHIP_SCHEMA = {
 	"isolated": BOOL,
 	"destroyed": BOOL,
 	"combat_ship": BOOL,
+	"depot": BOOL,
 	"jumping": BOOL,
 	"morale_level": MORALE,
 	"morale_rolled_this_turn": BOOL,

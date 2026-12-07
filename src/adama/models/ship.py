@@ -96,6 +96,8 @@ class Ship:
 	destroyed: bool = False
 	# Checked for first responders when its coordinates go into lockdown.
 	combat_ship: bool = False
+	# Anyone aboard may /load from its hangar, and its hangar /status shows resources.
+	depot: bool = False
 	jumping: bool = False
 	morale_level: int = 10
 	morale_rolled_this_turn: bool = False
@@ -131,6 +133,7 @@ class Ship:
 			"isolated": self.isolated,
 			"destroyed": self.destroyed,
 			"combat_ship": self.combat_ship,
+			"depot": self.depot,
 			"jumping": self.jumping,
 			"morale_level": self.morale_level,
 			"morale_rolled_this_turn": self.morale_rolled_this_turn,
@@ -172,6 +175,7 @@ class Ship:
 			destroyed=data["destroyed"],
 			# Games saved before the field existed.
 			combat_ship=data.get("combat_ship", False),
+			depot=data.get("depot", False),
 			jumping=data["jumping"],
 			morale_level=data["morale_level"],
 			morale_rolled_this_turn=data["morale_rolled_this_turn"],

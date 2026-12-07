@@ -39,7 +39,7 @@ One file per ship. Each file is a single object keyed by the ship's ID:
 | salvador.json | 1000 | Small hospital ship with 5 Sickbays. |
 | staralpha.json | 1100 | Small ship. The President's ship. |
 
-Every ship starts at coordinates `12903` with morale 10 and Normal rations. Its starting resources, units and shuttles come from the organiser's *starting units and resources* sheet.
+Every ship starts at coordinates `12903` with morale 7 and Normal rations. Its starting resources, units and shuttles come from the organiser's *starting units and resources* sheet.
 
 The bot loads these files directly: attach them to `/startinitialization` or `/loadship` (up to 10 per message). Every file is validated first (see `src/adama/shipfiles.py`), and nothing is loaded if any file has a problem. To fix a file during initialization, `/unloadship` the ship and `/loadship` the corrected file. `jsontemplates.json` in the repo root is a blank ship in this format, to start new ships from.
 
@@ -58,7 +58,8 @@ All 11 files use exactly the same keys in the same order. A trimmed example:
     "water_ration_level": "normal",
     "isolated": false, "destroyed": false, "jumping": false,
     "combat_ship": false,                    // lockdowns check combat ships for first responders
-    "morale_level": 10,                      // clamp 0..10; at 0, alert control
+    "depot": false,                          // anyone aboard may /load from its hangar; hangar /status shows resources
+    "morale_level": 7,                       // clamp 0..10; at 0, alert control
     "morale_rolled_this_turn": false,
     "damage_taken_this_turn": 0,             // only used by the Aegis (-1 morale per 3)
     "morale_roll_modifiers": { "temp_morale_roll_modifier": 0, "perm_morale_roll_modifier": 0 },

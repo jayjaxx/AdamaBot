@@ -316,6 +316,17 @@ async def delete_ship_channels(
 	galaxy.discord.ship_channels.pop(ship_id, None)
 
 
+async def remove_ship_channels(
+	guild: discord.Guild, galaxy: Galaxy, ship_id: str
+) -> None:
+	"""/ship delete: deletes the ship's category, channels and VCs but keeps its crew
+	role (and its record), so /ship restore can bring the channels back."""
+	role_id = galaxy.discord.ship_channels.get(ship_id, {}).get(ch.SHIP_ROLE)
+	await delete_ship_channels(guild, galaxy, ship_id, delete_role=False)
+	if role_id is not None:
+		galaxy.discord.ship_channels[ship_id] = {ch.SHIP_ROLE: role_id}
+
+
 async def strip_member_overwrites(channel: GuildChannel) -> None:
 	"""Removes every per-user permission, keeping the per-role ones."""
 	kept = {

@@ -102,9 +102,12 @@ def brig_status(galaxy: Galaxy) -> str:
 	return "\n".join(lines)
 
 
-def hangar_status(galaxy: Galaxy, ship: Ship) -> str:
+def hangar_status(galaxy: Galaxy, ship: Ship, *, bridge: bool = False) -> str:
+	"""A depot's hangar also shows its resources (the bridge adds them itself)."""
 	crew, visitors = players_aboard(galaxy, ship)
-	lines = [f"## {ship.name} — Hangar"]
+	lines = [f"## {ship.name} — {'Bridge' if bridge else 'Hangar'}"]
+	if ship.depot and not bridge:
+		lines.append(f"**Depot resources:** {format_resources(ship.resources)}")
 	lines.append(f"**Crew aboard:** {', '.join(map(mention, crew)) or 'none'}")
 	lines.append(f"**Visitors aboard:** {', '.join(map(mention, visitors)) or 'none'}")
 	if not ship.shuttles:
@@ -142,7 +145,7 @@ def card_line(galaxy: Galaxy, card: ActionCard) -> str:
 
 
 def bridge_status(galaxy: Galaxy, ship: Ship) -> str:
-	lines = [hangar_status(galaxy, ship).replace("— Hangar", "— Bridge", 1), ""]
+	lines = [hangar_status(galaxy, ship, bridge=True), ""]
 
 	mods = ship.morale_roll_modifiers
 	lines.append(
@@ -293,6 +296,8 @@ def fleet_status(galaxy: Galaxy) -> str:
 				f
 				for f, on in (
 					("combat ship", ship.combat_ship),
+					("depot", ship.depot),
+					("channels deleted", galaxy.discord.channels_deleted(ship.id)),
 					("isolated", ship.isolated),
 					("jumping", ship.jumping),
 				)

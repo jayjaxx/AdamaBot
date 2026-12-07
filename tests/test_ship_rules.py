@@ -281,6 +281,7 @@ def test_morale_bands(total, change):
 def test_morale_roll_breakdown():
 	g = galaxy()
 	aegis = g.ships["0100"]  # 8 food / 6 water; normal rations cost 10 food / 8 water
+	aegis.morale_level = 10  # high enough for no riot roll
 	aegis.damage_taken_this_turn = 7  # -2
 	aegis.morale_roll_modifiers.temp = 1
 	g.fleet_perm_morale_roll_modifier = -1

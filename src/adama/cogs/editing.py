@@ -386,6 +386,74 @@ class EditingCommands(commands.Cog):
 			await self.finish(interaction, galaxy, [], text)
 
 	@ship.command(
+		name="delete",
+		description="Delete a ship's channels and VCs for good (the ship and crew role stay)",
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@control_only()
+	async def ship_delete(self, interaction: discord.Interaction, ship_name: str):
+		guild = interaction.guild
+		assert guild is not None
+		async with self.galaxies.lock(guild.id):
+			galaxy = self.galaxy(interaction)
+			target = ship_named(galaxy, ship_name)
+			if galaxy.discord.channels_deleted(target.id):
+				raise UserError(f"The {target.name}'s channels are already deleted.")
+			editing.check_channels_deletable(galaxy, target)
+			await defer(interaction, ephemeral=True)
+			await ops.remove_ship_channels(guild, galaxy, target.id)
+			await self.finish(
+				interaction,
+				galaxy,
+				[],
+				f"Deleted the {target.name}'s channels. /ship restore brings back "
+				"empty ones.",
+			)
+
+	@ship.command(
+		name="restore",
+		description="Recreate the channels and VCs of a ship whose channels were deleted",
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@control_only()
+	async def ship_restore(self, interaction: discord.Interaction, ship_name: str):
+		guild = interaction.guild
+		assert guild is not None
+		async with self.galaxies.lock(guild.id):
+			galaxy = self.galaxy(interaction)
+			target = ship_named(galaxy, ship_name)
+			if not galaxy.discord.channels_deleted(target.id):
+				raise UserError(f"The {target.name} still has its channels.")
+			control = ops.get_control_role(guild, self.roles)
+			if control is None:
+				raise UserError("There is no control role.")
+			await defer(interaction, ephemeral=True)
+			await ops.create_ship_channels(guild, galaxy, target, control)
+			# Anyone put aboard while it had no channels gets them now.
+			aboard = [p for p in galaxy.players.values() if p.location == target.id]
+			await self.finish(
+				interaction, galaxy, [], f"Restored the {target.name}'s channels."
+			)
+			await ops.place_council_and_brig(guild, galaxy)
+			await ops.sync_players(guild, galaxy, aboard)
+
+	@ship.command(
+		name="depot",
+		description="Set whether a ship is a depot: anyone aboard may /load from its hangar",
+	)
+	@app_commands.describe(on="True: make it a depot. False: stop it being one.")
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@control_only()
+	async def ship_depot(
+		self, interaction: discord.Interaction, ship_name: str, on: bool
+	):
+		assert interaction.guild is not None
+		async with self.galaxies.lock(interaction.guild.id):
+			galaxy = self.galaxy(interaction)
+			text = editing.set_depot(ship_named(galaxy, ship_name), on)
+			await self.finish(interaction, galaxy, [], text)
+
+	@ship.command(
 		name="rationconsumption",
 		description="Set how much food or water a ship uses at one ration level",
 	)

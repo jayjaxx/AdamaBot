@@ -372,6 +372,35 @@ def set_combat_ship(ship: Ship, combat: bool) -> str:
 	return f"The {ship.name} is {'now' if combat else 'no longer'} a combat ship."
 
 
+def set_depot(ship: Ship, depot: bool) -> str:
+	if ship.depot == depot:
+		raise GameError(f"The {ship.name} is {'already' if depot else 'not'} a depot.")
+	ship.depot = depot
+	return f"The {ship.name} is {'now' if depot else 'no longer'} a depot."
+
+
+def check_channels_deletable(galaxy: Galaxy, ship: Ship) -> None:
+	"""/ship delete refuses while anyone (living) is aboard, or while the ship holds the
+	council chambers or the brig: control moves them off first."""
+	aboard = [
+		f"<@{p.discord_user_id}>"
+		for p in galaxy.players.values()
+		if p.location == ship.id and not p.dead
+	]
+	problems = []
+	if aboard:
+		problems.append(f"players are aboard ({', '.join(aboard)})")
+	if galaxy.council_chambers_ship == ship.id:
+		problems.append("it holds the council chambers")
+	if galaxy.brig_ship == ship.id:
+		problems.append("it holds the brig")
+	if problems:
+		raise GameError(
+			f"Can't delete the {ship.name}'s channels: {'; '.join(problems)}. "
+			"Move them off it first."
+		)
+
+
 def set_ration_consumption(
 	ship: Ship, level: str, num: int | None, resource: str
 ) -> str:

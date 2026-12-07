@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Self
 
+from adama.channels import SHIP_CATEGORY
 from adama.models.action_card import ActionCard
 from adama.models.player import Player
 from adama.models.ship import Ship
@@ -77,6 +78,12 @@ class DiscordState:
 	pdas: dict[int, int] = field(default_factory=dict)
 	pda_categories: list[int] = field(default_factory=list)
 	fleet_status_message_ids: list[int] = field(default_factory=list)
+
+	def channels_deleted(self, ship_id: str) -> bool:
+		"""Whether /ship delete removed the ship's channels (only its crew role is
+		left in its record)."""
+		created = self.ship_channels.get(ship_id)
+		return created is not None and SHIP_CATEGORY not in created
 
 	def to_dict(self) -> dict[str, Any]:
 		return {

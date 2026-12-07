@@ -12,7 +12,6 @@ from adama.cogs._shared import (
 	HANGAR_OR_BRIDGE,
 	WHERE_BRIDGE,
 	WHERE_SHIP,
-	WHERE_SHIP_CREW,
 	CrewPicker,
 	choices,
 	ship_for_channel,
@@ -214,8 +213,8 @@ class ShipCommands(commands.Cog):
 
 	@app_commands.command(
 		name="load",
-		extras=WHERE_SHIP_CREW,
-		description="Load resources from your ship onto a docked shuttle",
+		extras={"where": "hangar or bridge, crew only; anyone in a depot's hangar"},
+		description="Load resources from your ship (or a depot) onto a docked shuttle",
 	)
 	@app_commands.describe(shuttle="Leave out if only one shuttle is docked")
 	@app_commands.choices(resource=RESOURCE_CHOICES)
@@ -230,12 +229,17 @@ class ShipCommands(commands.Cog):
 		assert interaction.guild is not None
 		async with self.galaxies.lock(interaction.guild.id):
 			galaxy = self.galaxy(interaction)
+			# Anyone aboard a depot may load from its hangar, crew or not.
+			found = ship_for_channel(galaxy, interaction.channel_id)
+			depot_hangar = (
+				found is not None and found[0].depot and found[1] == ch.SHIP_HANGAR
+			)
 			ship = ship_here(
 				galaxy,
 				interaction,
 				HANGAR_OR_BRIDGE,
 				gm=self.gm(interaction),
-				crew=True,
+				crew=not depot_hangar,
 			)
 			notices = res_rules.load(
 				ship, shuttle, amount, resource, interaction.user.mention
