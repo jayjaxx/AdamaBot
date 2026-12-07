@@ -297,7 +297,6 @@ def fleet_status(galaxy: Galaxy) -> str:
 				for f, on in (
 					("combat ship", ship.combat_ship),
 					("depot", ship.depot),
-					("channels deleted", galaxy.discord.channels_deleted(ship.id)),
 					("isolated", ship.isolated),
 					("jumping", ship.jumping),
 				)

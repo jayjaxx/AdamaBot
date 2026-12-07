@@ -43,6 +43,13 @@ class ListOf:
 	spec: Any
 
 
+@dataclass
+class Optional:
+	"""A field files may leave out (added after files already existed)."""
+
+	spec: Any
+
+
 def _is_int(value: Any) -> bool:
 	return isinstance(value, int) and not isinstance(value, bool)
 
@@ -81,7 +88,7 @@ SHIP_SCHEMA = {
 	"isolated": BOOL,
 	"destroyed": BOOL,
 	"combat_ship": BOOL,
-	"depot": BOOL,
+	"depot": Optional(BOOL),
 	"jumping": BOOL,
 	"morale_level": MORALE,
 	"morale_rolled_this_turn": BOOL,
@@ -154,8 +161,8 @@ def _check_schema(value: Any, spec: Any, path: str, problems: list[str]) -> None
 		if not isinstance(value, dict):
 			problems.append(f"{path} must be an object")
 			return
-		for key in spec:
-			if key not in value:
+		for key, sub in spec.items():
+			if key not in value and not isinstance(sub, Optional):
 				problems.append(f"{path}.{key} is missing")
 		for key in value:
 			if key not in spec:
@@ -163,6 +170,8 @@ def _check_schema(value: Any, spec: Any, path: str, problems: list[str]) -> None
 		for key, sub in spec.items():
 			if key in value:
 				_check_schema(value[key], sub, f"{path}.{key}", problems)
+	elif isinstance(spec, Optional):
+		_check_schema(value, spec.spec, path, problems)
 	elif isinstance(spec, MapOf):
 		if not isinstance(value, dict):
 			problems.append(f"{path} must be an object")

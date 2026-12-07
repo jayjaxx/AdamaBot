@@ -4,7 +4,7 @@ import random
 
 from adama import ids
 from adama.models.galaxy import Galaxy
-from adama.models.player import LOCATION_BRIG
+from adama.models.player import LOCATION_BRIG, LOCATION_COMBAT
 from adama.models.resources import RESOURCE_NAMES, StationCost
 from adama.models.ship import DISTANCES, RATION_LEVELS, Ship
 from adama.models.station import Station, StationMode
@@ -380,16 +380,28 @@ def set_depot(ship: Ship, depot: bool) -> str:
 
 
 def check_channels_deletable(galaxy: Galaxy, ship: Ship) -> None:
-	"""/ship delete refuses while anyone (living) is aboard, or while the ship holds the
+	"""/ship delete only works on a destroyed ship, and refuses while any living player
+	is aboard, fighting from it in combat or launching to it, or while it holds the
 	council chambers or the brig: control moves them off first."""
+	if not ship.destroyed:
+		raise GameError(
+			f"The {ship.name} isn't destroyed: only a destroyed ship's channels can be "
+			"deleted (/destroyship first)."
+		)
 	aboard = [
 		f"<@{p.discord_user_id}>"
 		for p in galaxy.players.values()
-		if p.location == ship.id and not p.dead
+		if not p.dead
+		and (
+			p.location == ship.id
+			or (p.location == LOCATION_COMBAT and p.combat_origin_ship == ship.id)
+		)
 	]
 	problems = []
 	if aboard:
-		problems.append(f"players are aboard ({', '.join(aboard)})")
+		problems.append(f"players are aboard or fighting from it ({', '.join(aboard)})")
+	if any(launch.destination_id == ship.id for launch in galaxy.launches.values()):
+		problems.append("a shuttle is launching to it")
 	if galaxy.council_chambers_ship == ship.id:
 		problems.append("it holds the council chambers")
 	if galaxy.brig_ship == ship.id:

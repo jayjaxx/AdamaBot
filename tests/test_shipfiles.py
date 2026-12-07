@@ -255,3 +255,13 @@ def test_parsed_ship_is_independent_of_its_source():
 	assert ship is not None
 	ship.stations["0110"].damaged = True
 	assert data == original
+
+
+def test_depot_is_optional_but_checked():
+	"""Files made before the depot flag existed still load, as non-depots."""
+	data = aegis()
+	del data["0100"]["depot"]
+	ship, problems = parse_ship(json.dumps(data))
+	assert problems == [] and ship is not None and not ship.depot
+	data["0100"]["depot"] = "yes"
+	assert any("depot" in p for p in problems_for(data))

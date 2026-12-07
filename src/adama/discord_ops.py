@@ -266,9 +266,14 @@ async def place_council_and_brig(guild: discord.Guild, galaxy: Galaxy) -> None:
 
 
 async def create_ship_channels(
-	guild: discord.Guild, galaxy: Galaxy, ship: Ship, control: discord.Role
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	ship: Ship,
+	control: discord.Role,
+	role_id: int | None = None,
 ) -> None:
-	"""Creates the ship's category, channels, VCs and crew role, as /conjureship does."""
+	"""Creates the ship's category, channels, VCs and crew role, as /conjureship does.
+	`role_id` is a crew role to reuse (as /ship restore does) if it still exists."""
 	overwrites = _overwrites(guild, ch.HIDDEN, control)
 	created: dict[str, int] = {}
 	category: discord.CategoryChannel | None = None
@@ -285,7 +290,9 @@ async def create_ship_channels(
 		created[kind] = channel.id
 
 	role_name = ch.crew_role_name(ship.name)
-	role = discord.utils.get(guild.roles, name=role_name)
+	role = guild.get_role(role_id) if role_id is not None else None
+	if role is None:
+		role = discord.utils.get(guild.roles, name=role_name)
 	if role is None:
 		role = await guild.create_role(
 			name=role_name, reason=f"ADAMA: crew of {ship.name}"
@@ -323,8 +330,9 @@ async def remove_ship_channels(
 	role (and its record), so /ship restore can bring the channels back."""
 	role_id = galaxy.discord.ship_channels.get(ship_id, {}).get(ch.SHIP_ROLE)
 	await delete_ship_channels(guild, galaxy, ship_id, delete_role=False)
-	if role_id is not None:
-		galaxy.discord.ship_channels[ship_id] = {ch.SHIP_ROLE: role_id}
+	galaxy.discord.ship_channels[ship_id] = (
+		{ch.SHIP_ROLE: role_id} if role_id is not None else {}
+	)
 
 
 async def strip_member_overwrites(channel: GuildChannel) -> None:

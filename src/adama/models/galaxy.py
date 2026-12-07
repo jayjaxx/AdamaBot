@@ -80,10 +80,9 @@ class DiscordState:
 	fleet_status_message_ids: list[int] = field(default_factory=list)
 
 	def channels_deleted(self, ship_id: str) -> bool:
-		"""Whether /ship delete removed the ship's channels (only its crew role is
-		left in its record)."""
-		created = self.ship_channels.get(ship_id)
-		return created is not None and SHIP_CATEGORY not in created
+		"""Whether the ship has no channels: /ship delete removed them (only its crew
+		role is left in its record), or creating them failed."""
+		return SHIP_CATEGORY not in self.ship_channels.get(ship_id, {})
 
 	def to_dict(self) -> dict[str, Any]:
 		return {

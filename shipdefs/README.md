@@ -58,7 +58,7 @@ All 11 files use exactly the same keys in the same order. A trimmed example:
     "water_ration_level": "normal",
     "isolated": false, "destroyed": false, "jumping": false,
     "combat_ship": false,                    // lockdowns check combat ships for first responders
-    "depot": false,                          // anyone aboard may /load from its hangar; hangar /status shows resources
+    "depot": false,                          // optional; anyone aboard may /load from its hangar; hangar /status shows resources
     "morale_level": 7,                       // clamp 0..10; at 0, alert control
     "morale_rolled_this_turn": false,
     "damage_taken_this_turn": 0,             // only used by the Aegis (-1 morale per 3)

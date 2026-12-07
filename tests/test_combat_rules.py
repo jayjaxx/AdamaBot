@@ -7,6 +7,7 @@ from test_ship_rules import galaxy
 from test_travel_rules import aboard
 
 from adama.access import READ_ONLY, VOICE, player_access
+from adama.models.galaxy import Launch
 from adama.models.player import LOCATION_COMBAT
 from adama.rules import BRIDGE, CONTROL, COUNCIL, HANGAR, PDA, GameError
 from adama.rules import combat
@@ -435,15 +436,25 @@ def test_depot_flag():
 		editing.set_depot(lucas, False)
 
 
-def test_ship_channels_are_only_deleted_when_empty():
+def test_ship_channels_are_only_deleted_when_destroyed_and_empty():
 	g = galaxy()
 	lucas = g.ships["0600"]
+	with pytest.raises(GameError, match="isn't destroyed"):
+		editing.check_channels_deletable(g, lucas)
+	lucas.destroyed = True
 	editing.check_channels_deletable(g, lucas)
 	player = aboard(g, "0600")
 	with pytest.raises(GameError, match="players are aboard"):
 		editing.check_channels_deletable(g, lucas)
+	player.location, player.combat_origin_ship = LOCATION_COMBAT, "0600"
+	with pytest.raises(GameError, match="fighting from it"):
+		editing.check_channels_deletable(g, lucas)
 	player.dead = True
 	editing.check_channels_deletable(g, lucas)
+	g.launches["0101"] = Launch("0101", "0002", AEGIS, "0600")
+	with pytest.raises(GameError, match="launching to it"):
+		editing.check_channels_deletable(g, lucas)
+	g.launches.clear()
 	g.brig_ship = lucas.id
 	g.council_chambers_ship = lucas.id
 	with pytest.raises(GameError, match="council chambers; it holds the brig"):
@@ -456,7 +467,7 @@ def test_deleted_channels_keep_only_the_crew_role():
 	assert not g.discord.channels_deleted("0600")
 	g.discord.ship_channels["0600"] = {"role": 3}
 	assert g.discord.channels_deleted("0600")
-	assert not g.discord.channels_deleted("0100")  # no record at all
+	assert g.discord.channels_deleted("0100")  # no record: creating them failed
 
 
 def test_destroying_a_ship_lists_who_is_aboard():

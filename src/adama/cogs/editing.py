@@ -4,6 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from adama import channels as ch
 from adama import discord_ops as ops
 from adama.bot import AdamaBot, defer, reply
 from adama.cogs._shared import choices, ship_named
@@ -387,7 +388,7 @@ class EditingCommands(commands.Cog):
 
 	@ship.command(
 		name="delete",
-		description="Delete a ship's channels and VCs for good (the ship and crew role stay)",
+		description="Delete a destroyed ship's channels and VCs for good (its crew role stays)",
 	)
 	@app_commands.autocomplete(ship_name=ship_autocomplete)
 	@control_only()
@@ -400,6 +401,13 @@ class EditingCommands(commands.Cog):
 			if galaxy.discord.channels_deleted(target.id):
 				raise UserError(f"The {target.name}'s channels are already deleted.")
 			editing.check_channels_deletable(galaxy, target)
+			created = galaxy.discord.ship_channels.get(target.id, {})
+			if interaction.channel_id in created.values():
+				# The confirmation would go to a channel that no longer exists.
+				raise UserError(
+					f"Run this outside the {target.name}'s channels, e.g. in "
+					"#control-commands."
+				)
 			await defer(interaction, ephemeral=True)
 			await ops.remove_ship_channels(guild, galaxy, target.id)
 			await self.finish(
@@ -428,14 +436,21 @@ class EditingCommands(commands.Cog):
 			if control is None:
 				raise UserError("There is no control role.")
 			await defer(interaction, ephemeral=True)
-			await ops.create_ship_channels(guild, galaxy, target, control)
-			# Anyone put aboard while it had no channels gets them now.
+			kept_role = galaxy.discord.ship_channels.get(target.id, {}).get(
+				ch.SHIP_ROLE
+			)
+			await ops.create_ship_channels(guild, galaxy, target, control, kept_role)
+			await ops.place_council_and_brig(guild, galaxy)
+			# The crew role may be new (if the kept one was deleted by hand), and anyone
+			# aboard gets the channels back.
+			for player in galaxy.players.values():
+				if target.id in player.crew_affiliations:
+					await ops.sync_crew_roles(guild, galaxy, player)
 			aboard = [p for p in galaxy.players.values() if p.location == target.id]
+			await ops.sync_players(guild, galaxy, aboard)
 			await self.finish(
 				interaction, galaxy, [], f"Restored the {target.name}'s channels."
 			)
-			await ops.place_council_and_brig(guild, galaxy)
-			await ops.sync_players(guild, galaxy, aboard)
 
 	@ship.command(
 		name="depot",
