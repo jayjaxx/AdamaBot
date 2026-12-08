@@ -498,7 +498,7 @@ def test_only_starting_games_gets_out_of_game_permissions():
 def test_only_status_and_control_work_after_the_game_ends():
 	from adama.bot import ENDED_COMMANDS
 
-	assert {"status", "control", "startinitialization"} <= ENDED_COMMANDS
+	assert {"status", "control", "startinitialization", "endgame"} <= ENDED_COMMANDS
 	assert not {"travel", "endturn", "help", "lockdown"} & ENDED_COMMANDS
 
 

@@ -238,10 +238,15 @@ class Galaxy:
 
 	def remove_ship(self, ship_id: str) -> Ship:
 		"""Removes a ship loaded by mistake (initialization only), freeing its IDs so a
-		corrected file can be loaded again."""
+		corrected file can be loaded again. Units with its prefix that were moved to
+		other ships keep their IDs (unit IDs are never reused). Check `foreign_ids`
+		first: anything from other ships aboard it leaves with it."""
 		ship = self.ships.pop(ship_id)
 		prefix = ship.prefix
-		self.used_unit_ids = {id for id in self.used_unit_ids if id[:2] != prefix}
+		still_used = self.all_ids()
+		self.used_unit_ids = {
+			id for id in self.used_unit_ids if id[:2] != prefix or id in still_used
+		}
 		if self.council_chambers_ship == ship_id:
 			self.council_chambers_ship = None
 		if self.brig_ship == ship_id:

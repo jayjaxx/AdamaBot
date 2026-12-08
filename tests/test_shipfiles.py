@@ -265,3 +265,20 @@ def test_depot_is_optional_but_checked():
 	assert problems == [] and ship is not None and not ship.depot
 	data["0100"]["depot"] = "yes"
 	assert any("depot" in p for p in problems_for(data))
+
+
+def test_unloading_keeps_ids_of_units_moved_to_other_ships():
+	from adama.rules import editing
+
+	galaxy = Galaxy(1)
+	paths = [ROOT / "shipdefs" / name for name in ("aegis.json", "dione.json")]
+	ships, problems = validate_ship_files([ship_file(p) for p in paths], galaxy)
+	assert problems == []
+	for ship in ships:
+		galaxy.add_ship(ship)
+	editing.teleport_unit(galaxy, "0170", "Dione")
+	assert galaxy.ships["0200"].foreign_ids() == ["0170"]
+	assert galaxy.ships["0100"].foreign_ids() == []
+	galaxy.remove_ship("0100")
+	assert "0170" in galaxy.used_unit_ids
+	assert not any(id.startswith("01") and id != "0170" for id in galaxy.used_unit_ids)

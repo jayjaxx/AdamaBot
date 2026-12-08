@@ -11,8 +11,9 @@ from adama import discord_ops as ops
 from adama.bot import AdamaBot, defer, reply
 from adama.cogs._shared import OFFICES, choices, command_offices, ship_for_channel
 from adama.models.galaxy import Galaxy
-from adama.models.player import LOCATION_COMBAT, Player
+from adama.models.player import Player
 from adama.perms import UserError, is_gm
+from adama.rules.players import player_coordinates
 from adama.status import (
 	bridge_status,
 	brig_status,
@@ -131,13 +132,12 @@ class GeneralCommands(commands.Cog):
 		player = galaxy.player_by_user(interaction.user.id)
 		ship_id = None
 		if player is not None:
-			ship_id = (
-				player.combat_origin_ship
-				if player.location == LOCATION_COMBAT
-				else player.location
-			)
-			if player.location == "brig":
-				ship_id = galaxy.brig_ship
+			# In combat, where they're fighting (their origin ship may have jumped away).
+			coords = player_coordinates(galaxy, player)
+			if coords is None:
+				raise UserError("You aren't anywhere yet.")
+			await reply(interaction, fleet_list(galaxy, coords), ephemeral=True)
+			return
 		elif is_gm(interaction.user, self.roles):
 			found = ship_for_channel(galaxy, interaction.channel_id)
 			if found is None:

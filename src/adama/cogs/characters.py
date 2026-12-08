@@ -331,10 +331,10 @@ class CharacterCommands(commands.Cog):
 		if council_rules.permit_where(actor, where) == council_rules.CHAMBERS:
 			change = council_rules.permit if given else council_rules.gag
 			return change(galaxy, actor, target)
-		change = (
+		broadcast = (
 			council_rules.permit_broadcast if given else council_rules.gag_broadcast
 		)
-		return change(actor, target)
+		return broadcast(actor, target)
 
 	@app_commands.command(
 		name="permit",

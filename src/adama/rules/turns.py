@@ -255,6 +255,10 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 	# Permits to speak last until the end of the turn.
 	unpermitted = []
 	for player in galaxy.players.values():
+		# The dead's stored permits wear off too, or /resurrect would bring them back.
+		if player.stored_state is not None:
+			player.stored_state["permitted"] = False
+			player.stored_state["broadcast_permitted"] = False
 		lost = [
 			where
 			for where, held in (

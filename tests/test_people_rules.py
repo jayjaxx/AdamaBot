@@ -395,3 +395,49 @@ def test_press_is_kept_through_death():
 	assert not p.press
 	chars.resurrect(g, p, g.ships["0100"])
 	assert p.press and p.broadcast_permitted
+
+
+def test_press_can_post_in_newscasts():
+	g = galaxy()
+	g.discord.channels[ch.NEWSCASTS] = 555
+	p = aboard(g, "0100")
+	assert not player_access(g, p)[555].send
+	p.press = True
+	assert player_access(g, p)[555].send
+
+
+def test_permits_stored_at_death_wear_off_at_endturn():
+	from adama.rules import turns
+
+	g = galaxy()
+	p = aboard(g, "0100")
+	p.permitted = p.broadcast_permitted = True
+	chars.kill(g, p)
+	turns.end_turn(g)
+	turns.end_turn(g)  # the first is refused: no morale rolls
+	chars.resurrect(g, p, g.ships["0100"])
+	assert not p.permitted and not p.broadcast_permitted
+
+
+def test_brig_cant_move_to_a_destroyed_ship():
+	g = galaxy()
+	g.ships["0200"].destroyed = True
+	with pytest.raises(GameError, match="destroyed"):
+		chars.move_brig(g, g.ships["0200"])
+
+
+def test_players_in_combat_are_where_they_fight():
+	"""The commanding ship jumped away and left its first responder fighting."""
+	from adama.models.player import LOCATION_COMBAT
+
+	g = galaxy()
+	fighter = aboard(g, "0100")
+	g.ships["0100"].coordinates = "55555"  # the Aegis (with a Sickbay) jumped away
+	fighter.location = LOCATION_COMBAT
+	fighter.combat_origin_ship = "0100"
+	fighter.combat_coordinates = "12903"
+	other = aboard(g, "0200", "0002")
+	assert "aboard the Dione" in pl.locate(g, fighter, other)
+	assert pl.player_coordinates(g, fighter) == "12903"
+	chars.wound(g, fighter)
+	assert g.ships["0100"] not in chars.sickbays_near(g, fighter)

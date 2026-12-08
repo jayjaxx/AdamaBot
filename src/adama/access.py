@@ -84,7 +84,8 @@ def player_access(galaxy: Galaxy, player: Player) -> dict[int, Access]:
 
 	# Fleet-wide channels.
 	give(ch.LAWS, POST if player.president else READ_ONLY)
-	give(ch.NEWSCASTS, READ_ONLY)  # the Press role posts via a role permission
+	# A member's own overwrite beats their roles, so press must be given POST here too.
+	give(ch.NEWSCASTS, POST if player.press else READ_ONLY)
 	give(ch.CONTROL_BROADCASTS, READ_ONLY)
 	give(ch.VC_FLEET_ANNOUNCEMENTS, LISTEN)
 	# Anyone may join from anywhere (the brig and combat included); press and those

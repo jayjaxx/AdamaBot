@@ -8,7 +8,7 @@ from adama.models.player import LOCATION_BRIG, LOCATION_COMBAT
 from adama.models.resources import RESOURCE_NAMES, StationCost
 from adama.models.ship import DISTANCES, RATION_LEVELS, Ship
 from adama.models.station import Station, StationMode
-from adama.models.unit import Unit
+from adama.models.unit import Unit, is_misleading_team_name
 from adama.rules import (
 	BRIDGE,
 	BRIG,
@@ -55,10 +55,19 @@ def _unit_bridge(unit: Unit, text: str) -> list[Notice]:
 	return [Notice(BRIDGE, text, unit.affiliation)]
 
 
-def conjure_unit(galaxy: Galaxy, name: str, ship: Ship) -> Unit:
-	name = name.strip()
+def _check_unit_name(name: str) -> None:
 	if not name:
 		raise GameError("The unit needs a name.")
+	if is_misleading_team_name(name):
+		raise GameError(
+			f'"{name}" is an on-foot unit or squadron, so it must not contain "team" '
+			"(it could be spent as crew)."
+		)
+
+
+def conjure_unit(galaxy: Galaxy, name: str, ship: Ship) -> Unit:
+	name = name.strip()
+	_check_unit_name(name)
 	unit = Unit(id=_new_id(galaxy, ids.UNIT, ship), name=name, affiliation=ship.id)
 	ship.units[unit.id] = unit
 	galaxy.used_unit_ids.add(unit.id)
@@ -123,8 +132,7 @@ def teleport_unit(
 def rename_unit(galaxy: Galaxy, unit_id: str, name: str) -> str:
 	_, unit = find_unit(galaxy, unit_id)
 	name = name.strip()
-	if not name:
-		raise GameError("The unit needs a name.")
+	_check_unit_name(name)
 	old, unit.name = unit.name, name
 	return f"`{unit.id}` {old} is now called {name}."
 
@@ -247,17 +255,23 @@ def set_mode(
 		raise GameError("Must be in, out, morale or remove.")
 	if num is None:
 		raise GameError("Give the amount.")
+	if not mode_name:
+		raise GameError("Give the mode a name.")
+	# Check everything before adding a new mode, so a mistake can't leave an empty one.
+	if action != "morale":
+		if resource is None or resource.casefold() not in RESOURCE_NAMES:
+			raise GameError(f"Give a resource: one of {', '.join(RESOURCE_NAMES)}.")
+		resource = resource.casefold()
+		_amount(num)
 	if mode is None:
 		mode = StationMode(name=mode_name)
 		station.modes.append(mode)
 	if action == "morale":
 		mode.morale_modifier = num
 		return f'{label} mode "{mode.name}": morale modifier set to {num:+d}.'
-	if resource is None or resource.casefold() not in RESOURCE_NAMES:
-		raise GameError(f"Give a resource: one of {', '.join(RESOURCE_NAMES)}.")
-	resource = resource.casefold()
+	assert resource is not None
 	target = mode.input if action == "in" else mode.output
-	target.set(resource, _amount(num))
+	target.set(resource, num)
 	return f'{label} mode "{mode.name}": {action}put {resource} set to {num}.'
 
 
@@ -421,6 +435,9 @@ def set_ration_consumption(
 		raise GameError(f"Unknown ration level: use one of {', '.join(RATION_LEVELS)}.")
 	if resource not in ("food", "water"):
 		raise GameError("The resource must be food or water.")
+	# The morale roll falls back to 'none', so it must always be there and free.
+	if level == "none" and num != 0:
+		raise GameError("The none ration level always costs 0.")
 	if num is not None:
 		_amount(num)
 	setattr(ship.ration_levels[level], resource, num)

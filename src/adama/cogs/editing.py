@@ -440,6 +440,8 @@ class EditingCommands(commands.Cog):
 				ch.SHIP_ROLE
 			)
 			await ops.create_ship_channels(guild, galaxy, target, control, kept_role)
+			# Save the new channels at once, so a failure below can't lose them.
+			self.galaxies.save(galaxy)
 			await ops.place_council_and_brig(guild, galaxy)
 			# The crew role may be new (if the kept one was deleted by hand), and anyone
 			# aboard gets the channels back.

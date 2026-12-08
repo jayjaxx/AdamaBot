@@ -11,6 +11,7 @@ from adama.rules.players import (
 	current_ship,
 	healing_ship,
 	mention,
+	player_coordinates,
 )
 from adama.rules.shuttles import cancel_player_launch
 from adama.rules.stations import SICKBAY
@@ -48,12 +49,12 @@ def _alive(player: Player) -> None:
 
 def sickbays_near(galaxy: Galaxy, player: Player) -> list[Ship]:
 	"""Ships at the player's coordinates with an undamaged Sickbay."""
-	here = current_ship(galaxy, player)
+	here = player_coordinates(galaxy, player)
 	if here is None:
 		return []
 	return [
 		ship
-		for ship in galaxy.ships_at(here.coordinates)
+		for ship in galaxy.ships_at(here)
 		if any(s.name == SICKBAY and not s.damaged for s in ship.stations.values())
 	]
 
@@ -232,6 +233,8 @@ def unbrig(galaxy: Galaxy, player: Player) -> list[Notice]:
 
 def move_brig(galaxy: Galaxy, ship: Ship) -> list[Notice]:
 	"""Brigged players' location is "brig", so they move with it."""
+	if ship.destroyed:
+		raise GameError(f"The {ship.name} has been destroyed.")
 	if galaxy.brig_ship == ship.id:
 		raise GameError(f"The brig is already on the {ship.name}.")
 	galaxy.brig_ship = ship.id

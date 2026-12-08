@@ -284,6 +284,13 @@ class GameCommands(commands.Cog):
 			ship = galaxy.ship_by_name(ship_name)
 			if ship is None:
 				raise UserError(f'There is no ship named "{ship_name}".')
+			foreign = ship.foreign_ids()
+			if foreign:
+				raise UserError(
+					f"The {ship.name} holds things from other ships "
+					f"({', '.join(f'`{id}`' for id in foreign)}): move them off it first, "
+					"or they would be unloaded with it."
+				)
 			await defer(interaction, ephemeral=True, thinking=True)
 			galaxy.remove_ship(ship.id)
 			await ops.place_council_and_brig(guild, galaxy)

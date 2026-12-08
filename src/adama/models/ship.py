@@ -118,6 +118,14 @@ class Ship:
 	def prefix(self) -> str:
 		return self.id[:2]
 
+	def foreign_ids(self) -> list[str]:
+		"""IDs of units, shuttles and action cards aboard that came from another ship
+		(their ID prefix isn't this ship's)."""
+		ids = [*self.units, *self.shuttles, *self.action_cards]
+		for shuttle in self.shuttles.values():
+			ids.extend(shuttle.units)
+		return sorted(id for id in ids if id[:2] != self.prefix)
+
 	def has_station(self, name: str) -> bool:
 		return any(station.name == name for station in self.stations.values())
 

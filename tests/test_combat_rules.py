@@ -516,3 +516,42 @@ def test_damage_takes_stations_units_and_ships():
 	editing.damage(g, "Aegis", random.Random())
 	with pytest.raises(GameError, match="no station or unit"):
 		editing.damage(g, "4242", random.Random())
+
+
+def test_misleading_team_names_are_refused():
+	g = galaxy()
+	aegis = g.ships[AEGIS]
+	with pytest.raises(GameError, match='must not contain "team"'):
+		editing.conjure_unit(g, "Marine Team", aegis)
+	unit = editing.conjure_unit(g, "Marine Squad", aegis)
+	with pytest.raises(GameError, match='must not contain "team"'):
+		editing.rename_unit(g, unit.id, "Fighter Team")
+	assert unit.name == "Marine Squad"
+
+
+def test_failed_station_mode_leaves_nothing_behind():
+	g = galaxy()
+	station = editing.conjure_station(g, g.ships[AEGIS], "Laser Grid")
+	with pytest.raises(GameError, match="Give a resource"):
+		editing.set_mode(g, station.id, "Ore", "in", 2, None)
+	with pytest.raises(GameError, match="negative"):
+		editing.set_mode(g, station.id, "Ore", "in", -1, "ore")
+	assert station.modes == []
+
+
+def test_none_rations_always_cost_nothing():
+	g = galaxy()
+	ship = g.ships[AEGIS]
+	for num in (3, None):
+		with pytest.raises(GameError, match="always costs 0"):
+			editing.set_ration_consumption(ship, "none", num, "food")
+	editing.set_ration_consumption(ship, "none", 0, "food")
+
+
+def test_a_unit_listed_twice_is_only_damaged_once():
+	g = galaxy()
+	aegis = g.ships[AEGIS]
+	hangar = aegis.stations["0128"]  # Hangar Bay: reusable
+	hangar.units_used_this_turn = ["0170", "0170"]
+	editing.damage(g, hangar.id, random.Random(0))
+	assert aegis.units["0170"].damaged

@@ -204,7 +204,10 @@ def activate(
 	_pay(ship, cost)
 	for unit in crew:
 		unit.exhausted = True
-		station.units_used_this_turn.append(unit.id)
+		# A refreshed unit may crew a reusable station twice: list it once, or one
+		# /damage would damage and then destroy it.
+		if unit.id not in station.units_used_this_turn:
+			station.units_used_this_turn.append(unit.id)
 	_gain(ship, gain)
 	if chosen and chosen.morale_modifier:
 		ship.morale_roll_modifiers.temp += chosen.morale_modifier
@@ -375,7 +378,9 @@ def damage(galaxy: Galaxy, target: str, rng: random.Random) -> tuple[str, list[N
 	hurt = [
 		r
 		for r in (
-			destroy_or_damage_unit(galaxy, u) for u in station.units_used_this_turn
+			# dict.fromkeys drops repeats in games saved before the fix above.
+			destroy_or_damage_unit(galaxy, u)
+			for u in dict.fromkeys(station.units_used_this_turn)
 		)
 		if r
 	]

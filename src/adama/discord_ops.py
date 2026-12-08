@@ -16,7 +16,7 @@ from adama import channels as ch
 from adama.access import Access, managed_channels, player_access
 from adama.rules.players import current_ship
 from adama.config import RolesConfig
-from adama.models.galaxy import Galaxy
+from adama.models.galaxy import STATE_ENDED, Galaxy
 from adama.models.player import Player
 from adama.models.ship import Ship
 from adama.rules import (
@@ -539,12 +539,20 @@ async def open_to_everyone(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
 	async def open_one(
 		channel: GuildChannel, overwrite: discord.PermissionOverwrite
 	) -> None:
-		if channel.overwrites_for(everyone) == overwrite:
+		# Players' own overwrites (e.g. no speaking, no history) would beat @everyone's,
+		# so they go too; role overwrites (control, press...) are kept.
+		wanted: dict[
+			discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite
+		] = {
+			target: o
+			for target, o in channel.overwrites.items()
+			if isinstance(target, discord.Role)
+		}
+		wanted[everyone] = overwrite
+		if channel.overwrites == wanted:
 			return
 		try:
-			await _retry_server_errors(
-				lambda: channel.set_permissions(everyone, overwrite=overwrite)
-			)
+			await _retry_server_errors(lambda: channel.edit(overwrites=wanted))
 		except discord.HTTPException:
 			logger.warning("Could not open #%s to everyone", channel.name)
 			failed.append(channel.name)
@@ -858,7 +866,10 @@ async def sync_player(
 	member = guild.get_member(player.discord_user_id)
 	if member is None:
 		return
-	desired = player_access(galaxy, player)
+	# After /endgame every game channel is open to everyone: players keep no overwrites
+	# of their own (see open_to_everyone), and nobody is moved out of voice.
+	ended = galaxy.state == STATE_ENDED
+	desired = {} if ended else player_access(galaxy, player)
 	managed = managed_channels(galaxy)
 	grants: list[Coroutine[Any, Any, None]] = []
 	revokes: list[Coroutine[Any, Any, None]] = []
@@ -882,10 +893,16 @@ async def sync_player(
 	if pda is not None and pda.overwrites_for(member) != PDA_ACCESS:
 		grants.append(pda.set_permissions(member, overwrite=PDA_ACCESS))
 	await asyncio.gather(*grants)
-	await _leave_lost_voice(guild, galaxy, player, member, desired, travelled, pda)
+	if not ended:
+		await _leave_lost_voice(guild, galaxy, player, member, desired, travelled, pda)
 	await asyncio.gather(*revokes)
 	still_there = voice is not None and (desired.get(voice.id) or Access()).connect
-	if speak_changed and still_there and isinstance(voice, discord.VoiceChannel):
+	if (
+		speak_changed
+		and still_there
+		and not ended
+		and isinstance(voice, discord.VoiceChannel)
+	):
 		await _rejoin_voice(guild, galaxy, player, member, voice, desired, pda)
 
 

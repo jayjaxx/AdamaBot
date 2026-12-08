@@ -68,6 +68,16 @@ def combat_coordinates(galaxy: Galaxy, player: Player) -> str | None:
 	return origin.coordinates if origin else None
 
 
+def player_coordinates(galaxy: Galaxy, player: Player) -> str | None:
+	"""Where the player is: in combat, where they're fighting (their origin ship may
+	have jumped away); otherwise their ship's (or the brig ship's) coordinates."""
+	fighting = combat_coordinates(galaxy, player)
+	if fighting:
+		return fighting
+	ship = current_ship(galaxy, player)
+	return ship.coordinates if ship else None
+
+
 # Ship channels hide history, so the bridge reminder is missed by anyone not looking
 # at the bridge when it's posted: the turn broadcast repeats it.
 START_OF_TURN_BROADCAST = (
@@ -349,13 +359,13 @@ def teleport(galaxy: Galaxy, player: Player, destination: str) -> list[Notice]:
 
 def locate(galaxy: Galaxy, player: Player, target: Player) -> str:
 	"""/locate: which ship a player at the same coordinates is on."""
-	here = current_ship(galaxy, player)
 	there = current_ship(galaxy, target)
+	here_coords = player_coordinates(galaxy, player)
 	if (
 		target.dead
-		or here is None
+		or here_coords is None
 		or there is None
-		or here.coordinates != there.coordinates
+		or here_coords != player_coordinates(galaxy, target)
 	):
 		raise GameError(f"Unable to locate {mention(target)}.")
 	if target.location == LOCATION_COMBAT:

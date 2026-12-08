@@ -1,6 +1,15 @@
 from dataclasses import dataclass
 from typing import Any, Self
 
+# On-foot units and squadrons must never contain "team", or they could be spent as crew.
+NON_CREW_UNIT_WORDS = ("marine", "security", "fighter")
+
+
+def is_misleading_team_name(name: str) -> bool:
+	"""An on-foot unit or squadron named like a team (e.g. "Marine Team")."""
+	folded = name.casefold()
+	return "team" in folded and any(word in folded for word in NON_CREW_UNIT_WORDS)
+
 
 @dataclass
 class Unit:

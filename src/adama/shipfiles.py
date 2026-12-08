@@ -9,13 +9,11 @@ from adama import ids
 from adama.models.galaxy import Galaxy
 from adama.models.resources import RESOURCE_NAMES
 from adama.models.ship import DISTANCES, RATION_LEVELS, Ship
+from adama.models.unit import is_misleading_team_name
 
 COORDINATES_PATTERN = re.compile(r"\d{5}")
 SHIP_ID_PATTERN = re.compile(r"\d\d00")
 OBJECT_ID_PATTERN = re.compile(r"\d{4}")
-
-# On-foot units and squadrons must never contain "team", or they could be spent as crew.
-NON_CREW_UNIT_WORDS = ("marine", "security", "fighter")
 
 
 def is_coordinates(value: Any) -> bool:
@@ -253,8 +251,7 @@ def _check_rules(body: dict[str, Any], problems: list[str]) -> None:
 	for unit_id, unit in all_units:
 		if SHIP_ID_PATTERN.fullmatch(unit["affiliation"]) is None:
 			problems.append(f"units.{unit_id}.affiliation must be a ship ID like 0100")
-		name = unit["name"].casefold()
-		if "team" in name and any(word in name for word in NON_CREW_UNIT_WORDS):
+		if is_misleading_team_name(unit["name"]):
 			problems.append(
 				f'units.{unit_id}: "{unit["name"]}" is an on-foot unit or squadron, so it must not '
 				'contain "team" (it could be spent as crew)'
