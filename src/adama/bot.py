@@ -17,6 +17,7 @@ from adama.models.galaxy import (
 	Galaxy,
 )
 from adama.models.player import LOCATION_COMBAT, Player
+from adama.names import with_names
 from adama.perms import GM_COMMAND_PERMISSION, UserError, is_gm
 from adama.rules import GameError
 from adama.rules.players import current_ship
@@ -132,6 +133,7 @@ async def reply(
 	interaction: discord.Interaction, text: str, *, ephemeral: bool = False
 ) -> None:
 	"""Replies with text of any length, without pinging anyone."""
+	text = with_names(getattr(interaction, "guild", None), text)
 	no_mentions = discord.AllowedMentions.none()
 	for chunk in split_message(text):
 		if interaction.response.is_done():

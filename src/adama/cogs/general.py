@@ -204,22 +204,29 @@ class GeneralCommands(commands.Cog):
 		player = galaxy.player_by_user(interaction.user.id)
 		where = f" ({location_name(galaxy, player)})" if player is not None else ""
 		channel = interaction.channel
-		link = getattr(channel, "jump_url", "a DM")
+		link = getattr(channel, "mention", "a DM")
 		if picked is not None:
 			ping = picked.mention
 			whom = picked.mention
-			allowed = discord.AllowedMentions(roles=False, users=[picked])
+			allowed = discord.AllowedMentions(
+				roles=False, users=[picked], everyone=False
+			)
 		else:
 			ping = control.mention if control else "Control"
 			whom = "control"
 			allowed = discord.AllowedMentions(
-				roles=[control] if control else False, users=False
+				roles=[control] if control else False, users=False, everyone=False
 			)
 		text = f"{ping}: {interaction.user.mention}{where} summons {whom} from {link}"
 		if message:
 			text += f":\n> {message}"
-		call = await chat.send(text, allowed_mentions=allowed)
-		await ops.offer_call(call)
+		await ops.send_call(
+			chat,
+			galaxy,
+			text,
+			allowed_mentions=allowed,
+			pinged=picked.id if picked else None,
+		)
 		done = (
 			f"{picked.display_name} has been summoned."
 			if picked is not None

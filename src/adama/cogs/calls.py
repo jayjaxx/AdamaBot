@@ -35,7 +35,7 @@ class ControlCalls(commands.Cog):
 		if member is None or not is_gm(member, self.roles):
 			return
 		if isinstance(channel, discord.TextChannel):
-			await ops.take_call(channel, payload.message_id, member)
+			await ops.take_call(channel, payload.message_id, member, galaxy)
 
 
 async def setup(bot: AdamaBot):

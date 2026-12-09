@@ -523,6 +523,7 @@ class _RoleWithMembers:
 class _Holder:
 	def __init__(self, id, bot=False):
 		self.id, self.bot, self.mention, self.lost = id, bot, f"<@{id}>", []
+		self.display_name = f"P{id}"
 
 	async def remove_roles(self, *roles, reason=None):
 		self.lost += roles
@@ -551,7 +552,7 @@ def test_role_holders_go_straight_into_the_lobby(monkeypatch):
 	assert g.discord.admitted == pdas == [1, 2] and g.discord.queue == []
 	assert g.discord.admitted_by_role == {1}  # 2 had reacted
 	assert set(chat.overwrites) == {guild.control, one, two}
-	assert lines[0] == "- Aegis Crew (2): <@1>, <@2>" and "nobody" in lines[2]
+	assert lines[0] == "- Aegis Crew (2): **@P1**, **@P2**" and "nobody" in lines[2]
 	# Running it again (another ship loaded) changes nothing.
 	asyncio.run(ops.admit_role_holders(guild, g, names))
 	assert pdas == [1, 2] and g.discord.admitted == [1, 2]
@@ -637,13 +638,13 @@ def test_fresh_game_makes_new_pregames_and_strips_old_crew(monkeypatch):
 
 def test_role_report_never_splits_a_mention():
 	guild, g = _Guild(), Galaxy(1, state="initializing")
-	people = [_Holder(10**18 + n) for n in range(120)]
+	people = [_Holder(10**18 + n) for n in range(300)]
 	guild.roles = [_RoleWithMembers("Press", people)]
 	g.discord.admitted = [p.id for p in people]
 	report = "\n".join(asyncio.run(ops.admit_role_holders(guild, g, ["Press"])))
 	chunks = ops.split_message(report)
 	assert len(chunks) > 1
-	assert all(any(p.mention in c for c in chunks) for p in people)
+	assert all(any(f"**@{p.display_name}**" in c for c in chunks) for p in people)
 
 
 def test_unloadship_keeps_what_reloading_needs(monkeypatch):
@@ -949,3 +950,293 @@ def test_safemode_refuses_when_the_server_could_fill_up():
 	ops.check_archive_room(SimpleNamespace(channels=[None] * 400), ships)
 	with pytest.raises(UserError, match="Nothing was changed"):
 		ops.check_archive_room(SimpleNamespace(channels=[None] * 480), ships)
+
+
+# Names and PDAs in messages to control.
+
+
+def test_control_sees_names_instead_of_unknown_users_and_no_access():
+	guild, g = _Guild(), Galaxy(1)
+	guild.id = 1
+	members = {
+		n: SimpleNamespace(id=n, display_name=name)
+		for n, name in ((1, "Zoe_x_"), (2, "Cally"))
+	}
+	guild.get_member = members.get
+	watching = set()
+	pda = _Channel(50, "pda-zoe")
+	pda.permissions_for = lambda m: SimpleNamespace(view_channel=m in watching)
+	guild.made = {50: pda, 60: _Channel(60, "aegis-hangar")}
+	g.discord.pdas = {1: 50}
+	control = ["gm1", "gm2"]  # who can read the channel
+
+	text = "<@2>: <@1> summons <@2> from <#50> and <#60>; <@9>"
+	shown = ops.for_control(guild, g, text, control, pinged=2)
+	# The ping, the hangar (control sees it) and someone unknown are left as they were.
+	assert shown == (
+		"<@2>: **@Zoe\\_x\\_** summons <@2> from [#pda-zoe]"
+		"(https://discord.com/channels/1/50) and <#60>; <@9>" + ops.WATCH_HINT
+	)
+	# No hint once every controller can open it, or if there's nothing to salute.
+	watching.add("gm1")
+	assert ops.WATCH_HINT in ops.for_control(guild, g, "<#50>", control)
+	assert ops.WATCH_HINT not in ops.for_control(
+		guild, g, "<#50>", control, claim=False
+	)
+	watching.add("gm2")
+	assert ops.WATCH_HINT not in ops.for_control(guild, g, "<#50>", control)
+
+
+def test_saluting_a_call_opens_its_pda_to_whoever_takes_it():
+	guild, g = _Guild(), Galaxy(1)
+	guild.id, guild.me = 1, SimpleNamespace(id=99)
+	guild.get_member = lambda id: None
+	first, second = _Holder(1), _Holder(2)
+	pda, other = _Channel(50, "pda-zoe"), _Channel(51, "pda-cally")
+	for c in (pda, other):
+		c.permissions_for = lambda m, c=c: SimpleNamespace(
+			view_channel=m in c.overwrites
+		)
+	guild.made = {50: pda, 51: other, 60: _Channel(60, "aegis-hangar")}
+	g.discord.pdas = {7: 50, 8: 51}
+	message = SimpleNamespace(
+		content=ops.for_control(guild, g, "Help in <#50> and <#60>", [second]),
+		author=guild.me,
+		embeds=[],
+		reactions=[SimpleNamespace(me=True, emoji=ops.CALL_EMOJI)],
+	)
+
+	async def edit(*, content, allowed_mentions):
+		assert ops.WATCH_HINT not in content
+		message.content = content
+
+	async def fetch_message(id):
+		return message
+
+	message.edit = edit
+	chat = SimpleNamespace(id=5, guild=guild, fetch_message=fetch_message)
+	for gm in (first, second):
+		asyncio.run(ops.take_call(chat, 500, gm, g))
+	assert "**@P1**" in message.content and "P2" not in message.content
+	assert ops.WATCH_HINT not in message.content
+	# Only the one who took it, and only the PDA it's about.
+	assert pda.overwrites == {first: ops.PDA_WATCH} and other.overwrites == {}
+	assert guild.made[60].overwrites == {}
+
+
+def test_replies_and_notices_write_names_out(monkeypatch):
+	from adama.bot import reply
+	from adama.rules import HANGAR, PDA, Notice
+
+	guild, g = _Guild(), Galaxy(1)
+	guild.get_member = {
+		n: SimpleNamespace(id=n, display_name=f"P{n}") for n in (1, 2)
+	}.get
+	sent = []
+
+	async def send(text, **kwargs):
+		sent.append(text)
+
+	response = SimpleNamespace(is_done=lambda: False, send_message=send)
+	interaction = SimpleNamespace(guild=guild, response=response)
+	asyncio.run(reply(interaction, "<@1> is wounded."))
+
+	hangar, pda = _text_channel(60, "aegis-hangar"), _text_channel(50, "pda-p1")
+	hangar.send = pda.send = send
+	guild.made = {60: hangar, 50: pda}
+	g.discord.ship_channels["0100"] = {ch.SHIP_HANGAR: 60}
+	g.players["0001"] = Player(id="0001", discord_user_id=1, pda_channel_id=50)
+	notices = [
+		Notice(HANGAR, "<@2> has arrived.", "0100"),
+		Notice(PDA, "<@2> needs you.", "0001", ping=True),
+	]
+	asyncio.run(ops.post_notices(guild, g, notices))
+	assert sent == [
+		"**@P1** is wounded.",
+		"**@P2** has arrived.",
+		"<@1> **@P2** needs you.",  # a real ping to the PDA's owner
+	]
+
+
+def _watcher(id):
+	member = object.__new__(discord.Member)
+	member._user = discord.Object(id)
+	return member
+
+
+def _watchable(id, name):
+	channel = _Channel(id, name)
+	channel.mention = f"<#{id}>"
+	channel.overwrites_for = lambda target: channel.overwrites.get(
+		target, discord.PermissionOverwrite()
+	)
+
+	async def set_permissions(target, *, overwrite):
+		channel.overwrites.pop(target, None)
+		if overwrite is not None:
+			channel.overwrites[target] = overwrite
+
+	channel.set_permissions = set_permissions
+	return channel
+
+
+def test_watch_takes_a_ship(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("PlayerCommands")
+	replies = []
+
+	async def nothing(*args, **kwargs):
+		return None
+
+	async def reply(interaction, text, **kwargs):
+		replies.append(text)
+
+	code = cog._watch.__func__.__globals__  # the extension's own module
+	monkeypatch.setitem(code, "defer", nothing)
+	monkeypatch.setitem(code, "reply", reply)
+
+	for state in ("initializing", "in progress"):
+		guild, g = _Guild(), Galaxy(1, state=state)
+		guild.id, gm = 1, _watcher(9)
+		monkeypatch.setattr(cog.galaxies, "get", lambda id: g)
+		for id, name in (("0100", "Aegis"), ("0200", "Dionysus")):
+			g.ships[id] = Ship(id=id, name=name, coordinates="12903")
+		# 1 and the controller (9) are Aegis crew, 2 isn't.
+		if state == "in progress":
+			for user, crew in ((1, ["0100"]), (2, []), (9, ["0100"])):
+				id = f"{user:04d}"
+				g.players[id] = Player(
+					id=id, discord_user_id=user, crew_affiliations=crew
+				)
+		else:
+			guild.roles = [_RoleWithMembers("Aegis Crew", [_Holder(1), _Holder(9)])]
+		pdas = {user: _watchable(50 + user, f"pda-{user}") for user in (1, 2, 9)}
+		pdas[9].overwrites = {gm: ops.PDA_ACCESS}
+		guild.made = {c.id: c for c in pdas.values()}
+		g.discord.pdas = {user: c.id for user, c in pdas.items()}
+		interaction = SimpleNamespace(guild=guild, user=gm)
+
+		def run(player, ship, watch):
+			asyncio.run(cog._watch(interaction, player, ship, watch=watch))
+
+		run(None, "Aegis", True)
+		assert pdas[1].overwrites == {gm: ops.PDA_WATCH} and pdas[2].overwrites == {}
+		run(None, "Aegis", False)
+		assert pdas[1].overwrites == {}
+		run(None, None, True)
+		assert gm in pdas[1].overwrites and gm in pdas[2].overwrites
+		run(None, None, False)
+		assert pdas[1].overwrites == pdas[2].overwrites == {}
+		assert pdas[9].overwrites == {gm: ops.PDA_ACCESS}  # their own, untouched
+		with pytest.raises(UserError, match="Nobody in the Dionysus"):
+			run(None, "Dionysus", True)
+		with pytest.raises(UserError, match="not both"):
+			run(gm, "Aegis", True)
+		with pytest.raises(UserError, match="your own PDA"):
+			run(gm, None, True)
+
+		# Someone who stops being a controller keeps only their own PDA.
+		run(None, None, True)
+		asyncio.run(ops.stop_watching(guild, g, gm))
+		assert pdas[1].overwrites == pdas[2].overwrites == {}
+		assert pdas[9].overwrites == {gm: ops.PDA_ACCESS}
+
+
+def test_nobody_can_ping_everyone_with_their_name():
+	from adama.names import plain_name
+
+	for name in ("everyone", "here"):
+		assert f"@{name}" not in plain_name(SimpleNamespace(display_name=name))
+
+
+def test_long_calls_can_still_be_saluted():
+	"""Whatever the length, the saluted message has the PDA's link and the hint."""
+	link = "[#pda-zoe](https://discord.com/channels/1/50)"
+	for length in (10, 1850, 1880, 1900, 1930, 1950, 1990, 2100, 3950, 5000):
+		for text in (
+			f"Control: summons from <#50>:\n> {'word ' * (length // 5)}",
+			f"{'word ' * (length // 5)}\n📍 <#50>",
+		):
+			guild, g = _Guild(), Galaxy(1)
+			guild.id = 1
+			guild.get_member = lambda id: None
+			pda = _Channel(50, "pda-zoe")
+			pda.permissions_for = lambda m: SimpleNamespace(view_channel=False)
+			guild.made, g.discord.pdas = {50: pda}, {7: 50}
+			sent, saluted = [], []
+
+			async def send(content, *, allowed_mentions):
+				assert 0 < len(content) <= 2000
+				sent.append(content)
+
+				async def add_reaction(emoji):
+					saluted.append(content)
+
+				return SimpleNamespace(id=1, add_reaction=add_reaction)
+
+			chat = SimpleNamespace(guild=guild, members=["gm"], send=send)
+			asyncio.run(ops.send_call(chat, g, text))
+			assert saluted == [sent[-1]]
+			assert link in sent[-1] and sent[-1].endswith(ops.WATCH_HINT.strip())
+			assert "".join(sent).count("word") == length // 5
+			assert sum(ops.WATCH_HINT.strip() in c for c in sent) == 1
+
+
+def test_calls_about_many_pdas_always_fit():
+	for count in (2, 18, 19, 20, 21, 22, 40, 60):
+		guild, g = _Guild(), Galaxy(1)
+		guild.id = 10**18
+		guild.get_member = lambda id: None
+		for n in range(count):
+			pda = _Channel(10**18 + n, f"pda-player-{n}")
+			pda.permissions_for = lambda m: SimpleNamespace(view_channel=False)
+			guild.made[pda.id] = pda
+			g.discord.pdas[n] = pda.id
+		sent = []
+
+		async def nothing(*args):
+			return None
+
+		async def send(content, *, allowed_mentions):
+			assert 0 < len(content) <= 2000
+			sent.append(content)
+			return SimpleNamespace(id=1, add_reaction=nothing)
+
+		chat = SimpleNamespace(guild=guild, members=["gm"], send=send)
+		text = "Lockdown.\n📍 " + " ".join(f"<#{id}>" for id in guild.made)
+		asyncio.run(ops.send_call(chat, g, text))
+		assert sent[-1].endswith(ops.WATCH_HINT.strip())
+		assert sent[-1].count("/channels/") >= min(count, 15)
+
+
+def test_a_servers_own_tabloid_is_opened_when_picked_up(monkeypatch):
+	from dataclasses import replace
+
+	from adama.config import RolesConfig
+
+	async def nothing(*args):
+		return None
+
+	monkeypatch.setattr(ops, "grant_gm_commands", nothing)
+	monkeypatch.setattr(ch, "CATEGORIES", [])
+	monkeypatch.setattr(ch, "CHANNELS", [replace(ch.SPECS[ch.TABLOID], category=None)])
+	guild, g = _Guild(), Galaxy(1)
+	guild.get_role = lambda id: None
+	roles = RolesConfig()
+	names = [roles.CONTROL, *ops.office_role_names(roles)]
+	guild.roles = [SimpleNamespace(name=name) for name in names]
+	theirs = _text_channel(70, "tabloid")
+	hidden = discord.PermissionOverwrite(view_channel=False)
+	theirs.overwrites = {guild.default_role: hidden}
+	theirs.overwrites_for = theirs.overwrites.get
+	guild.channels, guild.made = [theirs], {70: theirs}
+	asyncio.run(ops.ensure_server(guild, g, roles))
+	assert g.discord.channels[ch.TABLOID] == 70
+	assert theirs.overwrites[guild.default_role].send_messages
+	# Later start-ups leave it as the server has it.
+	theirs.overwrites[guild.default_role] = hidden
+	asyncio.run(ops.ensure_server(guild, g, roles))
+	assert theirs.overwrites[guild.default_role] == hidden

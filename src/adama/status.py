@@ -337,7 +337,8 @@ def ship_summary(ship: Ship) -> str:
 
 
 def split_message(text: str, limit: int = 2000) -> list[str]:
-	"""Splits text into Discord-sized chunks, at line breaks where possible."""
+	"""Splits text into Discord-sized chunks, at line breaks (or else spaces) where
+	possible."""
 	chunks: list[str] = []
 	current = ""
 	for line in text.split("\n"):
@@ -345,8 +346,10 @@ def split_message(text: str, limit: int = 2000) -> list[str]:
 			if current:
 				chunks.append(current)
 				current = ""
-			chunks.append(line[:limit])
-			line = line[limit:]
+			space = line.rfind(" ", limit // 2, limit)
+			cut = space if space != -1 else limit
+			chunks.append(line[:cut])
+			line = line[cut:].removeprefix(" ")
 		candidate = f"{current}\n{line}" if current else line
 		if len(candidate) > limit:
 			chunks.append(current)

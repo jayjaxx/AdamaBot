@@ -31,6 +31,7 @@ from adama.rules import (
 	PDA,
 	Notice,
 )
+from adama.names import plain_name, with_names
 from adama.perms import GM_COMMAND_PERMISSION, UserError, is_gm
 from adama.status import fleet_status, split_message
 
@@ -76,7 +77,7 @@ def _overwrites(
 	everyone = _everyone_overwrite(visibility)
 	if everyone is None:
 		return {}
-	if visibility == ch.PUBLIC_READ:
+	if visibility in (ch.PUBLIC_READ, ch.PUBLIC_POST):
 		return {
 			guild.default_role: everyone,
 			control: discord.PermissionOverwrite(view_channel=True, send_messages=True),
@@ -98,6 +99,10 @@ def _everyone_overwrite(visibility: str) -> discord.PermissionOverwrite | None:
 			send_messages=False,
 			add_reactions=False,
 			read_message_history=True,
+		)
+	if visibility == ch.PUBLIC_POST:
+		return discord.PermissionOverwrite(
+			view_channel=True, send_messages=True, read_message_history=True
 		)
 	return discord.PermissionOverwrite(view_channel=False)
 
@@ -193,6 +198,9 @@ async def ensure_server(
 				),
 				None,
 			)
+			if existing is not None and spec.visibility == ch.PUBLIC_POST:
+				# The server's own channel, which may have been hidden.
+				await _close_to_everyone(guild, existing, spec.visibility)
 		if existing is None:
 			category: discord.CategoryChannel | None = None
 			overwrites: dict | None = _overwrites(guild, spec.visibility, control)
@@ -836,7 +844,8 @@ async def reset_server(
 async def _close_to_everyone(
 	guild: discord.Guild, channel: GuildChannel, visibility: str
 ) -> None:
-	"""Undoes /endgame opening the channel to @everyone."""
+	"""Gives @everyone what they should have in this channel, e.g. undoing /endgame
+	opening it to them."""
 	wanted = _everyone_overwrite(visibility)
 	if wanted is not None and channel.overwrites_for(guild.default_role) != wanted:
 		await channel.set_permissions(guild.default_role, overwrite=wanted)
@@ -1153,7 +1162,8 @@ async def admit_to_lobby(
 	galaxy.discord.admitted.append(member.id)
 
 
-MENTIONS_PER_LINE = 50
+# 32-character names, at most doubled by escaping, still fit in one message.
+MENTIONS_PER_LINE = 25
 
 
 async def admit_role_holders(
@@ -1174,8 +1184,8 @@ async def admit_role_holders(
 			if not m.bot
 		}
 		holders |= members
-		mentions = [m.mention for m in members.values()]
-		# Short enough lines that a message is never split inside a mention.
+		mentions = [plain_name(m) for m in members.values()]
+		# Short enough lines that a message is never split inside a name.
 		rows = [
 			", ".join(mentions[n : n + MENTIONS_PER_LINE])
 			for n in range(0, len(mentions), MENTIONS_PER_LINE)
@@ -1442,13 +1452,24 @@ async def post_notices(
 			if notice.ping and owner is not None:
 				text = f"<@{owner.discord_user_id}> {text}"
 				mentions = discord.AllowedMentions(
-					users=[discord.Object(owner.discord_user_id)], roles=False
+					users=[discord.Object(owner.discord_user_id)],
+					roles=False,
+					everyone=False,
 				)
 			elif notice.ping and control is not None:
 				text = f"{control.mention} {text}"
 				mentions = discord.AllowedMentions(
 					roles=[control], users=False, everyone=False
 				)
+			if notice.target == CONTROL:
+				# send_call does this itself.
+				if not notice.claim:
+					text = for_control(
+						guild, galaxy, text, channel.members, claim=False
+					)
+			else:
+				pinged = owner.discord_user_id if notice.ping and owner else None
+				text = with_names(guild, text, pinged=pinged)
 			queues.setdefault(channel.id, (channel, []))[1].append(
 				(text, mentions, notice.claim)
 			)
@@ -1462,9 +1483,10 @@ async def post_notices(
 
 	async def post_in_order(channel: discord.TextChannel, texts: list[Queued]) -> None:
 		for text, mentions, claim in texts:
-			message = await send_long(channel, text, allowed_mentions=mentions)
 			if claim:
-				await offer_call(message)
+				await send_call(channel, galaxy, text, allowed_mentions=mentions)
+			else:
+				await send_long(channel, text, allowed_mentions=mentions)
 
 	await asyncio.gather(*(post_in_order(c, texts) for c, texts in queues.values()))
 
@@ -1475,7 +1497,44 @@ TAKEN_BY = "🫡 **Taken by** "
 _call_locks: dict[int, asyncio.Lock] = {}
 
 
-async def offer_call(message: discord.Message) -> None:
+async def send_call(
+	chat: discord.TextChannel,
+	galaxy: Galaxy,
+	text: str,
+	*,
+	allowed_mentions: discord.AllowedMentions = NO_MENTIONS,
+	pinged: int | None = None,
+) -> None:
+	"""Posts a call in #control-chat and salutes it. A long one takes several messages:
+	the last is the one to salute, so it repeats any PDA link from the others."""
+	guild = chat.guild
+	full = for_control(guild, galaxy, text, chat.members, pinged=pinged)
+	body = full.removesuffix(WATCH_HINT)
+	hint = full[len(body) :]
+	*before, last = split_message(body)
+	links = list(
+		dict.fromkeys(
+			re.findall(
+				rf"\[#[^\]]*\]\(https://discord\.com/channels/{guild.id}/\d+\)", body
+			)
+		)
+	)
+
+	def ending(missing: list[str], room: int) -> str:
+		"""The missing links (as many as fit) and the hint."""
+		line = "\n📍" if missing else ""
+		for link in missing:
+			if len(line) + 1 + len(link) + len(hint) <= room:
+				line += f" {link}"
+		return line + hint
+
+	end = ending([link for link in links if link not in last], 10**6)
+	if len(last) + len(end) > 2000:
+		before.append(last)
+		last, end = "", ending(links, 2000).removeprefix("\n")
+	for chunk in before:
+		await chat.send(chunk, allowed_mentions=allowed_mentions)
+	message = await chat.send(last + end, allowed_mentions=allowed_mentions)
 	try:
 		await message.add_reaction(CALL_EMOJI)
 	except discord.HTTPException:
@@ -1485,14 +1544,21 @@ async def offer_call(message: discord.Message) -> None:
 def is_open_call(message: discord.Message, bot_id: int) -> bool:
 	"""The bot's own message, saluted by the bot, and not yet taken."""
 	saluted = any(r.me and str(r.emoji) == CALL_EMOJI for r in message.reactions)
-	taken = TAKEN_BY in message.content or bool(message.embeds)
+	# Other embeds are only Discord's previews of links in the call.
+	taken = TAKEN_BY in message.content or any(
+		(e.description or "").startswith(TAKEN_BY) for e in message.embeds
+	)
 	return message.author.id == bot_id and saluted and not taken
 
 
 async def take_call(
-	channel: discord.TextChannel, message_id: int, member: discord.Member
+	channel: discord.TextChannel,
+	message_id: int,
+	member: discord.Member,
+	galaxy: Galaxy,
 ) -> None:
-	"""Marks the call as taken by `member`, unless someone already took it."""
+	"""Marks the call as taken by `member`, who starts watching any PDA it's about,
+	unless someone already took it."""
 	async with _call_locks.setdefault(channel.id, asyncio.Lock()):
 		try:
 			message = await channel.fetch_message(message_id)
@@ -1500,12 +1566,18 @@ async def take_call(
 			return
 		if not is_open_call(message, channel.guild.me.id):
 			return
-		taken = TAKEN_BY + member.mention
-		content = f"{message.content}\n{taken}"
+		taken = TAKEN_BY + plain_name(member)
+		call = message.content.replace(WATCH_HINT, "")
+		content = f"{call}\n{taken}"
 		if len(content) <= 2000:
 			await message.edit(content=content, allowed_mentions=NO_MENTIONS)
 		else:  # no room in the text: an embed has its own limit
-			await message.edit(embed=discord.Embed(description=taken))
+			await message.edit(
+				content=call,
+				embed=discord.Embed(description=taken),
+				allowed_mentions=NO_MENTIONS,
+			)
+	await watch_linked_pdas(channel.guild, galaxy, message.content, member)
 
 
 def _notice_channel(
@@ -1538,6 +1610,103 @@ def target_channel(
 		channel_id = coords.combat_text_channel_id if coords else None
 		return guild.get_channel(channel_id) if channel_id else None
 	return None
+
+
+# Under a call about a PDA its reader may not be able to open.
+WATCH_HINT = "\n-# Salute to take this and open the PDA."
+
+
+def for_control(
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	text: str,
+	readers: list[discord.Member],
+	*,
+	pinged: int | None = None,
+	claim: bool = True,
+) -> str:
+	"""Text for control's channels, with names written out (see names.py) and links to
+	PDAs that show the PDA's name: Discord shows an ordinary link as "No Access" to
+	controllers not watching it. `readers` are those who can see the channel. `claim`
+	says the message is a call to be saluted."""
+	pdas = set(galaxy.discord.pdas.values())
+	hidden = False
+
+	def channel(match: re.Match[str]) -> str:
+		nonlocal hidden
+		pda = guild.get_channel(int(match[1]))
+		if pda is None or pda.id not in pdas:
+			return match[0]
+		if not all(pda.permissions_for(m).view_channel for m in readers):
+			hidden = True
+		# take_call reads the PDA's ID back from this link.
+		return f"[#{pda.name}](https://discord.com/channels/{guild.id}/{pda.id})"
+
+	text = re.sub(r"<#(\d+)>", channel, with_names(guild, text, pinged=pinged))
+	return text + WATCH_HINT if hidden and claim else text
+
+
+PDA_WATCH = discord.PermissionOverwrite(
+	view_channel=True, send_messages=True, read_message_history=True
+)
+
+
+def crew_user_ids(guild: discord.Guild, galaxy: Galaxy, ship: Ship) -> set[int]:
+	"""The Discord users in a ship's crew: before /startgame, those with its crew role."""
+	if galaxy.started:
+		return {
+			p.discord_user_id
+			for p in galaxy.players.values()
+			if ship.id in p.crew_affiliations
+		}
+	name = ch.crew_role_name(ship.name)
+	return {m.id for role in guild.roles if role.name == name for m in role.members}
+
+
+async def stop_watching(
+	guild: discord.Guild, galaxy: Galaxy, gm: discord.Member
+) -> None:
+	"""Ends all of an ex-controller's PDA watching (but not access to their own PDA)."""
+
+	async def stop(pda: GuildChannel) -> None:
+		try:
+			await pda.set_permissions(gm, overwrite=None)
+		except discord.HTTPException:
+			logger.warning("Couldn't stop %s watching #%s", gm, pda.name)
+
+	others = [
+		guild.get_channel(c) for u, c in galaxy.discord.pdas.items() if u != gm.id
+	]
+	await asyncio.gather(
+		*(
+			stop(pda)
+			for pda in others
+			if pda is not None and not pda.overwrites_for(gm).is_empty()
+		)
+	)
+
+
+async def watch_linked_pdas(
+	guild: discord.Guild, galaxy: Galaxy, text: str, gm: discord.Member
+) -> None:
+	"""Starts the controller watching every PDA the call links to, as /watch does."""
+	pdas = set(galaxy.discord.pdas.values())
+	linked = {int(id) for id in re.findall(rf"(?:<#|/channels/{guild.id}/)(\d+)", text)}
+
+	async def watch(pda: GuildChannel) -> None:
+		try:
+			await pda.set_permissions(gm, overwrite=PDA_WATCH)
+		except discord.HTTPException:
+			logger.warning("Couldn't let %s watch #%s", gm, pda.name)
+
+	found = [guild.get_channel(id) for id in linked & pdas]
+	await asyncio.gather(
+		*(
+			watch(pda)
+			for pda in found
+			if pda is not None and not pda.permissions_for(gm).view_channel
+		)
+	)
 
 
 def channel_link(channel: object) -> str:

@@ -15,6 +15,7 @@ STAGE = "stage"
 # Who can see a permanent channel before players are given individual permissions.
 CONTROL_ONLY = "control"  # control role only
 PUBLIC_READ = "public read"  # everyone can read and react, control can post
+PUBLIC_POST = "public post"  # everyone can read and post, in the game or not
 HIDDEN = "hidden"  # control role only, until players are given access individually
 # The server's own permissions: the bot never sets any (the Out of Game category, which
 # can hold the server's ordinary channels next to #starting-games).
@@ -39,6 +40,7 @@ LAWS = "laws"
 SECRET_LAWS = "secret_laws"
 COUNCIL_NOTES = "council_notes"
 NEWSCASTS = "newscasts"
+TABLOID = "tabloid"
 CONTROL_BROADCASTS = "control_broadcasts"
 VC_FLEET_ANNOUNCEMENTS = "vc_fleet_announcements"
 VC_NEWS_BROADCASTS = "vc_news_broadcasts"
@@ -95,6 +97,7 @@ CHANNELS = [
 	ChannelSpec(SECRET_LAWS, "secret-laws", TEXT, CAT_FLEET, cleared_on_init=True),
 	ChannelSpec(COUNCIL_NOTES, "council-notes", TEXT, CAT_FLEET, cleared_on_init=True),
 	ChannelSpec(NEWSCASTS, "newscasts", TEXT, CAT_FLEET, cleared_on_init=True),
+	ChannelSpec(TABLOID, "tabloid", TEXT, CAT_FLEET, PUBLIC_POST, True),
 	ChannelSpec(
 		CONTROL_BROADCASTS, "control-broadcasts", TEXT, CAT_FLEET, cleared_on_init=True
 	),

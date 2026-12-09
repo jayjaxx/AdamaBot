@@ -17,6 +17,7 @@ from adama.models.galaxy import (
 	Galaxy,
 )
 from adama.models.ship import Ship
+from adama.names import plain_name
 from adama.perms import UserError, control_only, game_starter_only, is_gm
 from adama.rules.combat import end_lockdown
 from adama.rules.shuttles import drop_stale_countdowns
@@ -473,14 +474,15 @@ class GameCommands(commands.Cog):
 				ephemeral=True,
 			)
 			return
-		chat = ops.get_text(guild, self.galaxy(interaction), ch.CONTROL_CHAT)
-		message = await chat.send(
+		galaxy = self.galaxy(interaction)
+		chat = ops.get_text(guild, galaxy, ch.CONTROL_CHAT)
+		await ops.send_call(
+			chat,
+			galaxy,
 			f"{interaction.user.mention} asks to become a controller. Approve with "
 			f"`/gm user:@{interaction.user.name}`."
 			+ ops.channel_link(interaction.channel),
-			allowed_mentions=discord.AllowedMentions.none(),
 		)
-		await ops.offer_call(message)
 		await reply(
 			interaction, "Your request has been sent to control.", ephemeral=True
 		)
@@ -497,6 +499,8 @@ class GameCommands(commands.Cog):
 		if control is None or control not in user.roles:
 			raise UserError(f"{user.mention} isn't a controller.")
 		await user.remove_roles(control, reason=f"/ungm by {interaction.user}")
+		await defer(interaction, ephemeral=True)
+		await ops.stop_watching(guild, self.galaxy(interaction), user)
 		await reply(
 			interaction, f"{user.mention} is no longer a controller.", ephemeral=True
 		)
@@ -655,14 +659,14 @@ class GameCommands(commands.Cog):
 			return
 		chat = ops.get_channel(guild, galaxy, ch.CONTROL_CHAT)
 		if isinstance(chat, discord.TextChannel):
-			message = await chat.send(
-				f"{payload.user.mention} ({payload.user.name}) left the server. Their "
-				f"character stays at {location_name(galaxy, player)}; if they rejoin "
-				"they get their roles and channels back."
+			await ops.send_call(
+				chat,
+				galaxy,
+				f"{plain_name(payload.user)} ({payload.user.name}) left the "
+				f"server. Their character stays at {location_name(galaxy, player)}; "
+				"if they rejoin they get their roles and channels back."
 				+ ops.channel_link(guild.get_channel(player.pda_channel_id or 0)),
-				allowed_mentions=discord.AllowedMentions.none(),
 			)
-			await ops.offer_call(message)
 
 	@commands.Cog.listener()
 	async def on_member_join(self, member: discord.Member):
@@ -675,7 +679,7 @@ class GameCommands(commands.Cog):
 		chat = ops.get_channel(member.guild, galaxy, ch.CONTROL_CHAT)
 		if isinstance(chat, discord.TextChannel):
 			await chat.send(
-				f"{member.mention} rejoined the server: their roles and channels have "
+				f"{plain_name(member)} rejoined the server: their roles and channels have "
 				f"been restored ({location_name(galaxy, player)}).",
 				allowed_mentions=discord.AllowedMentions.none(),
 			)
@@ -804,11 +808,7 @@ class GameCommands(commands.Cog):
 		if not isinstance(chat, discord.TextChannel):
 			return
 		pregame = ops.get_channel(guild, galaxy, ch.PREGAME_CHAT)
-		call = await chat.send(
-			text + ops.channel_link(pregame),
-			allowed_mentions=discord.AllowedMentions.none(),
-		)
-		await ops.offer_call(call)
+		await ops.send_call(chat, galaxy, text + ops.channel_link(pregame))
 
 	@commands.Cog.listener()
 	async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent):
@@ -837,7 +837,7 @@ class GameCommands(commands.Cog):
 					chat = ops.get_channel(guild, galaxy, ch.CONTROL_CHAT)
 					if isinstance(chat, discord.TextChannel):
 						await chat.send(
-							f"{member.mention} has left the pregame lobby. Their roles: {', '.join(roles)}.",
+							f"{plain_name(member)} has left the pregame lobby. Their roles: {', '.join(roles)}.",
 							allowed_mentions=discord.AllowedMentions.none(),
 						)
 			await ops.fill_lobby(guild, galaxy, self.roles)

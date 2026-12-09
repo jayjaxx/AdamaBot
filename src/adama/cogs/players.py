@@ -25,9 +25,6 @@ from adama.rules.players import combat_coordinates, current_ship
 logger = logging.getLogger()
 
 GM = {"gm": True}
-PDA_WATCH = discord.PermissionOverwrite(
-	view_channel=True, send_messages=True, read_message_history=True
-)
 
 
 def in_departure_channel(
@@ -281,30 +278,45 @@ class PlayerCommands(commands.Cog):
 
 	@app_commands.command(
 		name="watch",
-		description="See a player's PDA (or every PDA if no player is given)",
+		description="See a player's PDA, a ship's crew's PDAs, or every PDA if neither is given",
 		extras=GM,
 	)
+	@app_commands.describe(
+		player="One player's PDA", ship_name="The PDAs of everyone in this ship's crew"
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
 	@control_only()
 	async def watch(
-		self, interaction: discord.Interaction, player: discord.Member | None = None
+		self,
+		interaction: discord.Interaction,
+		player: discord.Member | None = None,
+		ship_name: str | None = None,
 	):
-		await self._watch(interaction, player, watch=True)
+		await self._watch(interaction, player, ship_name, watch=True)
 
 	@app_commands.command(
 		name="unwatch",
-		description="Stop seeing a player's PDA (or every watched PDA)",
+		description="Stop seeing a player's PDA, a ship's crew's PDAs, or every PDA if neither is given",
 		extras=GM,
 	)
+	@app_commands.describe(
+		player="One player's PDA", ship_name="The PDAs of everyone in this ship's crew"
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
 	@control_only()
 	async def unwatch(
-		self, interaction: discord.Interaction, player: discord.Member | None = None
+		self,
+		interaction: discord.Interaction,
+		player: discord.Member | None = None,
+		ship_name: str | None = None,
 	):
-		await self._watch(interaction, player, watch=False)
+		await self._watch(interaction, player, ship_name, watch=False)
 
 	async def _watch(
 		self,
 		interaction: discord.Interaction,
 		member: discord.Member | None,
+		ship_name: str | None,
 		*,
 		watch: bool,
 	):
@@ -312,12 +324,25 @@ class PlayerCommands(commands.Cog):
 		gm = interaction.user
 		assert guild is not None and isinstance(gm, discord.Member)
 		galaxy = self.galaxies.get(guild.id)
-		if member is not None:
+		if member is not None and ship_name is not None:
+			raise UserError("Give a player or a ship, not both.")
+		# A controller's own PDA isn't watched: /unwatch would lock them out of it.
+		if member is not None and member.id == gm.id:
+			raise UserError("That's your own PDA: you can only watch other people's.")
+		if ship_name is not None:
+			ship = ship_named(galaxy, ship_name)
+			crew = ops.crew_user_ids(guild, galaxy, ship) - {gm.id}
+			pdas = {u: c for u, c in galaxy.discord.pdas.items() if u in crew}
+			if not pdas:
+				raise UserError(
+					f"Nobody in the {ship.name}'s crew has a PDA you can watch."
+				)
+		elif member is not None:
 			if member.id not in galaxy.discord.pdas:
 				raise UserError(f"{member.mention} has no PDA.")
 			pdas = {member.id: galaxy.discord.pdas[member.id]}
 		else:
-			pdas = dict(galaxy.discord.pdas)
+			pdas = {u: c for u, c in galaxy.discord.pdas.items() if u != gm.id}
 
 		await defer(interaction, ephemeral=True)
 		changed = []
@@ -329,7 +354,9 @@ class PlayerCommands(commands.Cog):
 			watching = not channel.overwrites_for(gm).is_empty()
 			if watch != watching:
 				edits.append(
-					channel.set_permissions(gm, overwrite=PDA_WATCH if watch else None)
+					channel.set_permissions(
+						gm, overwrite=ops.PDA_WATCH if watch else None
+					)
 				)
 				changed.append(channel.mention)
 		# Every PDA has its own rate limit, so they're all changed at once.

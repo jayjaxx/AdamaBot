@@ -376,13 +376,17 @@ def test_only_open_calls_can_be_taken():
 	assert not is_open_call(message(2, True), bot_id=1)  # not the bot's
 	assert not is_open_call(message(1, False), bot_id=1)  # a log, not a call
 	assert not is_open_call(message(1, True, f"call\n{TAKEN_BY}<@5>"), bot_id=1)
-	assert not is_open_call(message(1, True, embeds=[object()]), bot_id=1)
+	taken = discord.Embed(description=f"{TAKEN_BY}**@Zoe**")
+	assert not is_open_call(message(1, True, embeds=[taken]), bot_id=1)
+	preview = discord.Embed(title="A video", description="linked in the call")
+	assert is_open_call(message(1, True, embeds=[preview]), bot_id=1)
 
 
 def test_split_message():
 	assert split_message("a\nb", limit=3) == ["a\nb"]
 	assert split_message("aa\nbb", limit=3) == ["aa", "bb"]
 	assert split_message("x" * 5, limit=2) == ["xx", "xx", "x"]
+	assert split_message("ab cd, ef", limit=7) == ["ab cd,", "ef"]
 
 
 def test_stale_pda_owner_is_the_oldest_left_lobby():
@@ -782,3 +786,21 @@ def test_descriptions_fit_discords_limit():
 				command.qualified_name,
 				option.name,
 			)
+
+
+def test_tabloid_is_open_to_everyone_in_the_game_or_not():
+	from adama import channels as ch
+	from adama.access import managed_channels
+	from adama.discord_ops import _overwrites
+
+	spec = ch.SPECS[ch.TABLOID]
+	assert spec.category == ch.CAT_FLEET and spec.cleared_on_init
+	guild = SimpleNamespace(default_role="everyone")
+	everyone = _overwrites(guild, spec.visibility, "control")["everyone"]
+	assert everyone.view_channel and everyone.send_messages
+	assert everyone.read_message_history
+	# No player gets permissions of their own there, so nothing in the game (being dead,
+	# in the brig, in combat...) can take it away.
+	galaxy = Galaxy(1)
+	galaxy.discord.channels[ch.TABLOID] = 77
+	assert 77 not in managed_channels(galaxy)
