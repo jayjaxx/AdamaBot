@@ -74,6 +74,10 @@ class DiscordState:
 	start_message_id: int | None = None
 	queue: list[int] = field(default_factory=list)
 	admitted: list[int] = field(default_factory=list)
+	# /startinitialization keep_roles: people already holding a crew or office role are
+	# admitted without reacting. `admitted_by_role` are those who haven't reacted since.
+	keep_roles: bool = False
+	admitted_by_role: set[int] = field(default_factory=set)
 	# PDA channel per Discord user, created on entering the lobby.
 	pdas: dict[int, int] = field(default_factory=dict)
 	pda_categories: list[int] = field(default_factory=list)
@@ -91,6 +95,8 @@ class DiscordState:
 			"start_message_id": self.start_message_id,
 			"queue": list(self.queue),
 			"admitted": list(self.admitted),
+			"keep_roles": self.keep_roles,
+			"admitted_by_role": sorted(self.admitted_by_role),
 			# JSON keys must be strings.
 			"pdas": {str(user): channel for user, channel in self.pdas.items()},
 			"pda_categories": list(self.pda_categories),
@@ -105,6 +111,9 @@ class DiscordState:
 			start_message_id=data["start_message_id"],
 			queue=list(data["queue"]),
 			admitted=list(data["admitted"]),
+			# Missing from games saved before these existed.
+			keep_roles=data.get("keep_roles", False),
+			admitted_by_role=set(data.get("admitted_by_role", [])),
 			pdas={int(user): channel for user, channel in data["pdas"].items()},
 			pda_categories=list(data["pda_categories"]),
 			fleet_status_message_ids=list(data["fleet_status_message_ids"]),

@@ -6,6 +6,7 @@ The bot needs the Administrator permission.
 
 import asyncio
 from collections.abc import Coroutine
+from datetime import timedelta
 from typing import Any
 import logging
 import re
@@ -71,7 +72,7 @@ def check_bot_permissions(guild: discord.Guild) -> None:
 
 def _overwrites(
 	guild: discord.Guild, visibility: str, control: discord.Role
-) -> dict[discord.Role | discord.Member, discord.PermissionOverwrite]:
+) -> dict[Any, discord.PermissionOverwrite]:
 	everyone = _everyone_overwrite(visibility)
 	if everyone is None:
 		return {}
@@ -177,13 +178,18 @@ async def ensure_server(
 
 	for spec in [*ch.CATEGORIES, *ch.CHANNELS]:
 		existing = get_channel(guild, galaxy, spec.key)
-		if existing is None or not _matches(existing, spec.kind):
+		if (
+			existing is None
+			or not _matches(existing, spec.kind)
+			or is_archived(existing)
+		):
 			existing = next(
 				(
 					c
 					for c in guild.channels
 					if c.name == _normalise(spec.name, spec.kind)
 					and _matches(c, spec.kind)
+					and not is_archived(c)
 				),
 				None,
 			)
@@ -219,7 +225,185 @@ async def ensure_server(
 	return control
 
 
-async def clear_channel(guild: discord.Guild, galaxy: Galaxy, key: str) -> None:
+# /startinitialization safemode
+
+ARCHIVE_IF_ACTIVE_WITHIN = timedelta(hours=48)
+GAME_OVER = (
+	"**The game is over!** Thank you for playing. Every channel is now open to "
+	"everyone: gather in Fleet Announcements for the debrief."
+)
+PDA_GREETING = "this is your PDA: your private notebook. Control can message you here."
+
+
+# Channels archived by each server's latest setup, until Discord's own list catches up.
+_just_archived: dict[int, set[int]] = {}
+# Renames still being made, kept here so they aren't garbage collected.
+_archive_renames: set[asyncio.Task] = set()
+
+
+def is_archived(channel: GuildChannel) -> bool:
+	"""Whether the channel is in the archive, so must never be reused or deleted."""
+	category = getattr(channel, "category", None)
+	if category is not None and category.name == ch.ARCHIVE_CATEGORY:
+		return True
+	return any(channel.id in ids for ids in _just_archived.values())
+
+
+def check_archive_room(guild: discord.Guild, ships: list[Ship]) -> None:
+	"""Refuses a safemode setup that could hit Discord's channel limit part-way: at worst
+	it keeps every channel there is."""
+	now = len(guild.channels)
+	needed = (
+		sum(len(ch.ship_channel_names(ship.name)) for ship in ships)
+		+ sum(spec.cleared_on_init for spec in ch.CHANNELS)
+		+ now // ch.CATEGORY_CHANNEL_LIMIT
+		+ 1
+	)
+	if now + needed > ch.SERVER_CHANNEL_LIMIT:
+		raise UserError(
+			f"This server has {now} channels, and with safemode a new game could need "
+			f"{needed} more: Discord allows {ch.SERVER_CHANNEL_LIMIT}. Nothing was "
+			f"changed. Delete at least {now + needed - ch.SERVER_CHANNEL_LIMIT} channels "
+			f"(old ones in {ch.ARCHIVE_CATEGORY}, for example), or run this without "
+			"safemode."
+		)
+
+
+class Archive:
+	"""Keeps channels used in the last 48 hours, which a new game would delete, in a
+	category only the server's admins can see."""
+
+	def __init__(self, guild: discord.Guild):
+		self.guild = guild
+		self.archived: list[str] = []
+		self._since = discord.utils.utcnow() - ARCHIVE_IF_ACTIVE_WITHIN
+		# Free places per category, as Discord's own list lags behind our moves.
+		self._room = {
+			c: ch.CATEGORY_CHANNEL_LIMIT - len(c.channels)
+			for c in guild.categories
+			if c.name == ch.ARCHIVE_CATEGORY
+		}
+
+	def _is_recent(self, message_id: int | None) -> bool:
+		return (
+			message_id is not None
+			and discord.utils.snowflake_time(message_id) >= self._since
+		)
+
+	async def is_active(self, channel: GuildChannel) -> bool:
+		"""Whether anything was posted in time, in the channel or its threads. The bot's
+		messages count, except those it puts in every channel or PDA by itself."""
+		if any(
+			self._is_recent(t.last_message_id or t.id)
+			for t in getattr(channel, "threads", ())
+		):
+			return True
+		try:
+			if not self._is_recent(getattr(channel, "last_message_id", None)):
+				return await self._has_recent_closed_thread(channel)
+			if not isinstance(
+				channel,
+				(discord.TextChannel, discord.VoiceChannel, discord.StageChannel),
+			):
+				return True
+			async for message in channel.history(
+				limit=None, after=self._since, oldest_first=False
+			):
+				automatic = message.author == self.guild.me and (
+					message.content == GAME_OVER
+					or message.content.endswith(PDA_GREETING)
+				)
+				if not automatic:
+					return True
+			return await self._has_recent_closed_thread(channel)
+		except discord.HTTPException:
+			logger.warning("Couldn't read #%s: archiving it to be safe", channel.name)
+			return True
+
+	async def _has_recent_closed_thread(self, channel: GuildChannel) -> bool:
+		"""Discord closes quiet threads (after an hour at the least), and only lists
+		those on request, the latest closed first."""
+		if isinstance(channel, discord.TextChannel):
+			closed = [
+				channel.archived_threads(private=private, limit=None)
+				for private in (False, True)
+			]
+		elif isinstance(channel, discord.ForumChannel):
+			closed = [channel.archived_threads(limit=None)]
+		else:
+			return False
+		for threads in closed:
+			async for thread in threads:
+				if thread.archive_timestamp < self._since:
+					break  # closed before then, so last used before then
+				if self._is_recent(thread.last_message_id or thread.id):
+					return True
+		return False
+
+	async def _category(self) -> discord.CategoryChannel:
+		category = next((c for c, room in self._room.items() if room > 0), None)
+		if category is None:
+			category = await self.guild.create_category(
+				ch.ARCHIVE_CATEGORY, overwrites=self._admins_only()
+			)
+			self._room[category] = ch.CATEGORY_CHANNEL_LIMIT
+		self._room[category] -= 1
+		return category
+
+	def _admins_only(self) -> dict[Any, discord.PermissionOverwrite]:
+		# Administrators see every channel, whatever its permissions.
+		return {
+			self.guild.default_role: discord.PermissionOverwrite(view_channel=False)
+		}
+
+	async def keep(self, channel: GuildChannel) -> bool:
+		"""Archives the channel if it's active. Returns whether it did."""
+		if isinstance(channel, discord.CategoryChannel):
+			return False
+		if not await self.is_active(channel):
+			return False
+		date = f"-{discord.utils.utcnow():%Y-%m-%d}"
+		name = channel.name[: ch.MAX_CHANNEL_NAME - len(date)] + date
+		await channel.edit(
+			category=await self._category(),
+			overwrites=self._admins_only(),
+			reason="ADAMA: archived by /startinitialization safemode",
+		)
+		# It's archived now: nothing below may fail, or the caller wouldn't know.
+		_just_archived.setdefault(self.guild.id, set()).add(channel.id)
+		self.archived.append(name)
+		# Discord allows two renames per channel every ten minutes, so this may have to
+		# wait: setup doesn't.
+		rename = asyncio.create_task(self._rename(channel, name))
+		_archive_renames.add(rename)
+		rename.add_done_callback(_archive_renames.discard)
+		if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+			for member in list(channel.members):  # deleting it would have dropped them
+				try:
+					await member.move_to(None, reason="ADAMA: channel archived")
+				except discord.HTTPException:
+					logger.info("%s had already left voice", member)
+		return True
+
+	async def _rename(self, channel: GuildChannel, name: str) -> None:
+		try:
+			await channel.edit(name=name, reason="ADAMA: date archived")
+		except discord.HTTPException:
+			logger.warning("Couldn't rename the archived #%s", channel.name)
+
+
+async def _remove(channel: GuildChannel, archive: Archive | None, reason: str) -> None:
+	"""Deletes a channel, or archives it if `archive` is given and it's active. Leaves
+	one that's already in the archive (e.g. by a setup that failed part-way)."""
+	if is_archived(channel):
+		return
+	if archive is None or not await archive.keep(channel):
+		await channel.delete(reason=reason)
+
+
+async def clear_channel(
+	guild: discord.Guild, galaxy: Galaxy, key: str, archive: Archive | None = None
+) -> None:
 	"""Empties a channel by replacing it with a copy (much faster than deleting messages)."""
 	channel = get_channel(guild, galaxy, key)
 	if not isinstance(
@@ -228,7 +412,7 @@ async def clear_channel(guild: discord.Guild, galaxy: Galaxy, key: str) -> None:
 		return
 	copy = await channel.clone(reason="ADAMA: clearing for a new game")
 	await copy.edit(position=channel.position)
-	await channel.delete(reason="ADAMA: clearing for a new game")
+	await _remove(channel, archive, "ADAMA: clearing for a new game")
 	galaxy.discord.channels[key] = copy.id
 
 
@@ -265,30 +449,128 @@ async def place_council_and_brig(guild: discord.Guild, galaxy: Galaxy) -> None:
 	await _move(get_channel(guild, galaxy, ch.VC_BRIG), brig)
 
 
+def _pregame_crew_overwrite(*, post: bool) -> discord.PermissionOverwrite:
+	"""What a ship's crew role may do in its pregame channel: plan together before the
+	game (`post`), then only read what was said."""
+	return discord.PermissionOverwrite(
+		view_channel=True,
+		read_message_history=True,
+		send_messages=post,
+		send_messages_in_threads=post,
+		create_public_threads=post,
+		create_private_threads=post,
+	)
+
+
+async def close_ship_pregame(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
+	"""/startgame: makes every ship's pregame channel read-only for its crew. Returns
+	the names of the channels Discord wouldn't change."""
+	failed: list[str] = []
+
+	async def close(created: dict[str, int]) -> None:
+		# Ships made after /startgame, or before these channels existed, have none.
+		channel = guild.get_channel(created.get(ch.SHIP_PREGAME, 0))
+		role = guild.get_role(created.get(ch.SHIP_ROLE, 0))
+		if channel is None or role is None:
+			return
+		try:
+			await _retry_server_errors(
+				lambda: channel.set_permissions(
+					role, overwrite=_pregame_crew_overwrite(post=False)
+				)
+			)
+		except discord.HTTPException:
+			logger.warning("Could not make #%s read-only", channel.name)
+			failed.append(channel.name)
+
+	await asyncio.gather(*(close(c) for c in galaxy.discord.ship_channels.values()))
+	return failed
+
+
+def _most_recent(channels: list[discord.TextChannel]) -> discord.TextChannel | None:
+	"""The channel posted in last, i.e. the one people are really using."""
+	return max(channels, key=lambda c: c.last_message_id or 0, default=None)
+
+
+def stray_ship_pregames(
+	guild: discord.Guild, galaxy: Galaxy, ship_name: str | None = None
+) -> list[discord.TextChannel]:
+	"""Pregame channels for `ship_name` (or any ship) that no ship in the game is using:
+	made by hand, or left from an earlier setup."""
+	used = {c.get(ch.SHIP_PREGAME) for c in galaxy.discord.ship_channels.values()}
+	return [
+		c
+		for c in guild.text_channels
+		if c.id not in used
+		and ch.is_ship_pregame(c.name, ship_name)
+		and not is_archived(c)
+	]
+
+
+async def strip_crew_roles(guild: discord.Guild, ships: list[Ship]) -> None:
+	"""Takes these ships' crew roles from everyone: a role with the right name may be left
+	from a game the bot has no record of."""
+	names = {ch.crew_role_name(ship.name) for ship in ships}
+	await asyncio.gather(
+		*(
+			member.remove_roles(role, reason="ADAMA: new game")
+			for role in guild.roles
+			if role.name in names
+			for member in role.members
+		)
+	)
+
+
+async def adopt_chat(
+	guild: discord.Guild, galaxy: Galaxy, control: discord.Role, key: str
+) -> list[discord.TextChannel]:
+	"""Makes the server's own version of a permanent text channel the bot's: in its usual
+	category with its usual permissions, and its messages kept. The one the bot was using
+	is deleted if nobody ever posted in it. Returns any others."""
+	spec = ch.SPECS[key]
+	assert spec.category is not None
+	current = get_channel(guild, galaxy, key)
+	found = [
+		c
+		for c in guild.text_channels
+		if (c == current or ch.is_named_like(c.name, key)) and not is_archived(c)
+	]
+	chosen = _most_recent(found)
+	category = get_channel(guild, galaxy, spec.category)
+	if chosen is None or not isinstance(category, discord.CategoryChannel):
+		return []
+	# The standard name is how the bot finds it again, and ignores commands in
+	# #pregame-chat.
+	await chosen.edit(
+		name=spec.name,
+		category=category,
+		overwrites=_overwrites(guild, spec.visibility, control),
+		reason=f"ADAMA: using the existing {spec.name}",
+	)
+	galaxy.discord.channels[key] = chosen.id
+	others = [c for c in found if c != chosen]
+	for spare in others:
+		if spare == current and spare.last_message_id is None:
+			await spare.delete(reason=f"ADAMA: replaced by the existing {spec.name}")
+			others.remove(spare)
+			break
+	return others
+
+
 async def create_ship_channels(
 	guild: discord.Guild,
 	galaxy: Galaxy,
 	ship: Ship,
 	control: discord.Role,
 	role_id: int | None = None,
-) -> None:
+	*,
+	adopt_pregame: bool = True,
+) -> discord.TextChannel | None:
 	"""Creates the ship's category, channels, VCs and crew role, as /conjureship does.
-	`role_id` is a crew role to reuse (as /ship restore does) if it still exists."""
-	overwrites = _overwrites(guild, ch.HIDDEN, control)
-	created: dict[str, int] = {}
-	category: discord.CategoryChannel | None = None
-	for kind, (channel_type, name) in ch.ship_channel_names(ship.name).items():
-		channel = await _create(
-			guild,
-			channel_type,
-			name,
-			category,
-			overwrites if category is None else None,
-		)
-		if isinstance(channel, discord.CategoryChannel):
-			category = channel
-		created[kind] = channel.id
+	`role_id` is a crew role to reuse (as /ship restore does) if it still exists.
 
+	Before the game, an existing pregame channel for the ship is moved in and used
+	instead of making one (unless not `adopt_pregame`). Returns it, if there was one."""
 	role_name = ch.crew_role_name(ship.name)
 	role = guild.get_role(role_id) if role_id is not None else None
 	if role is None:
@@ -297,22 +579,67 @@ async def create_ship_channels(
 		role = await guild.create_role(
 			name=role_name, reason=f"ADAMA: crew of {ship.name}"
 		)
+
+	hidden = _overwrites(guild, ch.HIDDEN, control)
+	special = {
+		ch.SHIP_CATEGORY: hidden,
+		ch.SHIP_PREGAME: {
+			**hidden,
+			role: _pregame_crew_overwrite(post=True),
+			# Explicit, so a controller who is also crew can still post.
+			control: OPEN_TEXT,
+		},
+	}
+	created: dict[str, int] = {}
+	category: discord.CategoryChannel | None = None
+	adopted = (
+		None
+		if galaxy.started or not adopt_pregame
+		else _most_recent(stray_ship_pregames(guild, galaxy, ship.name))
+	)
+	for kind, (channel_type, name) in ch.ship_channel_names(ship.name).items():
+		if kind == ch.SHIP_PREGAME and galaxy.started:
+			continue  # only for planning before the game
+		if kind == ch.SHIP_PREGAME and adopted is not None:
+			await adopted.edit(
+				category=category,
+				overwrites=special[kind],
+				reason=f"ADAMA: pregame channel of {ship.name}",
+			)
+			created[kind] = adopted.id
+			continue
+		# Channels with nothing special take their category's permissions.
+		channel = await _create(guild, channel_type, name, category, special.get(kind))
+		if isinstance(channel, discord.CategoryChannel):
+			category = channel
+		created[kind] = channel.id
 	created[ch.SHIP_ROLE] = role.id
 	galaxy.discord.ship_channels[ship.id] = created
+	return adopted
 
 
 async def delete_ship_channels(
-	guild: discord.Guild, galaxy: Galaxy, ship_id: str, *, delete_role: bool
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	ship_id: str,
+	*,
+	delete_role: bool,
+	keep_pregame: bool = False,
+	archive: Archive | None = None,
 ) -> None:
 	"""Deletes a ship's channels and category. Move the council chambers and brig out first
 	(see place_council_and_brig) or they are deleted with it."""
 	created = galaxy.discord.ship_channels.get(ship_id, {})
-	for kind, channel_id in created.items():
+	for kind, channel_id in list(created.items()):
 		if kind in (ch.SHIP_CATEGORY, ch.SHIP_ROLE):
+			continue
+		if kind == ch.SHIP_PREGAME and keep_pregame:
 			continue
 		channel = guild.get_channel(channel_id)
 		if channel is not None:
-			await channel.delete(reason="ADAMA: removing ship")
+			await _remove(channel, archive, "ADAMA: removing ship")
+		# Forget each as it goes, in case a later one fails.
+		del created[kind]
 	category = guild.get_channel(created.get(ch.SHIP_CATEGORY, 0))
 	if category is not None:
 		await category.delete(reason="ADAMA: removing ship")
@@ -362,15 +689,42 @@ def is_pda_category(name: str) -> bool:
 	return PDA_CATEGORY_PATTERN.fullmatch(name) is not None
 
 
-async def _delete_category(category: discord.CategoryChannel) -> None:
+def _made_with(channel_id: int, category_id: int) -> bool:
+	"""Whether the bot made this pregame channel along with its ship's category, rather
+	than moving an existing one in. Discord's IDs go up with time, so an older channel
+	has a lower ID than the category."""
+	return channel_id > category_id
+
+
+async def _delete_category(
+	category: discord.CategoryChannel,
+	*,
+	keep_pregame: bool,
+	archive: Archive | None = None,
+) -> None:
+	"""Deletes a category and its channels, except a ship's pregame channel if
+	`keep_pregame` or the bot didn't make it."""
 	for channel in category.channels:
-		await channel.delete(reason="ADAMA: new game")
+		if (
+			isinstance(channel, discord.TextChannel)
+			and ch.is_ship_pregame(channel.name)
+			and (keep_pregame or not _made_with(channel.id, category.id))
+		):
+			continue
+		await _remove(channel, archive, "ADAMA: new game")
 	await category.delete(reason="ADAMA: new game")
 
 
-async def delete_untracked_leftovers(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
+async def delete_untracked_leftovers(
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	*,
+	keep_roles: bool = False,
+	archive: Archive | None = None,
+) -> list[str]:
 	"""Deletes ship and PDA categories from an earlier game the bot no longer has a record
-	of (e.g. after a restart with an in-memory database). Returns their names."""
+	of (e.g. after a restart with an in-memory database), and takes their crew roles from
+	everyone unless `keep_roles`. Returns their names."""
 	known = set(galaxy.discord.channels.values()) | set(galaxy.discord.pda_categories)
 	known.update(
 		c.get(ch.SHIP_CATEGORY, 0) for c in galaxy.discord.ship_channels.values()
@@ -384,22 +738,30 @@ async def delete_untracked_leftovers(guild: discord.Guild, galaxy: Galaxy) -> li
 		}
 		if is_ship_category(category.name, texts):
 			role = discord.utils.get(guild.roles, name=ch.crew_role_name(category.name))
-			if role is not None:
+			if role is not None and not keep_roles:
 				for member in role.members:
 					await member.remove_roles(role, reason="ADAMA: new game")
 		elif not is_pda_category(category.name):
 			continue
 		removed.append(category.name)
-		await _delete_category(category)
+		await _delete_category(category, keep_pregame=keep_roles, archive=archive)
 	return removed
 
 
 async def reset_server(
-	guild: discord.Guild, galaxy: Galaxy, roles: RolesConfig
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	roles: RolesConfig,
+	*,
+	keep_roles: bool = False,
+	archive: Archive | None = None,
 ) -> None:
 	"""Removes the previous game's ship channels, PDAs, combat channels, lobby message,
-	individual permissions, crew roles and office roles, and empties the channels
-	/startinitialization clears."""
+	individual permissions, crew roles and office roles (unless `keep_roles`), and empties
+	the channels /startinitialization clears (except, with `keep_roles`, those in
+	REUSED_CHATS). Ships' pregame channels are kept with `keep_roles`, or if the bot
+	didn't make them. With `archive`, recently used channels are moved there instead."""
+	_just_archived.pop(guild.id, None)
 	council, brig = galaxy.council_chambers_ship, galaxy.brig_ship
 	galaxy.council_chambers_ship = galaxy.brig_ship = None
 	await place_council_and_brig(guild, galaxy)
@@ -408,12 +770,22 @@ async def reset_server(
 	for ship_id, created in list(galaxy.discord.ship_channels.items()):
 		# Crew roles are kept, but nobody keeps last game's crew.
 		role = guild.get_role(created.get(ch.SHIP_ROLE, 0))
-		if role is not None:
+		if role is not None and not keep_roles:
 			for member in role.members:
 				await member.remove_roles(role, reason="ADAMA: new game")
-		await delete_ship_channels(guild, galaxy, ship_id, delete_role=False)
+		made = _made_with(
+			created.get(ch.SHIP_PREGAME, 0), created.get(ch.SHIP_CATEGORY, 0)
+		)
+		await delete_ship_channels(
+			guild,
+			galaxy,
+			ship_id,
+			delete_role=False,
+			keep_pregame=keep_roles or not made,
+			archive=archive,
+		)
 	# Offices are read from their roles at /startgame, so last game's must go too.
-	for name in office_role_names(roles):
+	for name in [] if keep_roles else office_role_names(roles):
 		office = discord.utils.get(guild.roles, name=name)
 		if office is not None:
 			await asyncio.gather(
@@ -422,32 +794,37 @@ async def reset_server(
 					for m in office.members
 				)
 			)
-	leftovers = await delete_untracked_leftovers(guild, galaxy)
+	leftovers = await delete_untracked_leftovers(
+		guild, galaxy, keep_roles=keep_roles, archive=archive
+	)
 	if leftovers:
 		logger.info(
 			"Deleted untracked leftovers in %s: %s", guild.name, ", ".join(leftovers)
 		)
 
-	for channel_id in [*galaxy.discord.pdas.values(), *galaxy.discord.pda_categories]:
-		channel = guild.get_channel(channel_id)
-		if channel is not None:
-			await channel.delete(reason="ADAMA: new game")
-	galaxy.discord.pdas.clear()
+	# Each is forgotten as it goes, in case a later one fails.
+	for user_id, pda_id in list(galaxy.discord.pdas.items()):
+		pda = guild.get_channel(pda_id)
+		if pda is not None:
+			await _remove(pda, archive, "ADAMA: new game")
+		del galaxy.discord.pdas[user_id]
+	for category_id in galaxy.discord.pda_categories:
+		category = guild.get_channel(category_id)
+		if category is not None:
+			await category.delete(reason="ADAMA: new game")
 	galaxy.discord.pda_categories.clear()
 
 	for coords in galaxy.coordinates.values():
-		for combat_id in (
-			coords.combat_text_channel_id,
-			coords.combat_voice_channel_id,
-		):
-			combat = guild.get_channel(combat_id) if combat_id else None
+		for field in ("combat_text_channel_id", "combat_voice_channel_id"):
+			combat = guild.get_channel(getattr(coords, field) or 0)
 			if combat is not None:
-				await combat.delete(reason="ADAMA: new game")
+				await _remove(combat, archive, "ADAMA: new game")
+			setattr(coords, field, None)
 
 	await delete_start_message(guild, galaxy)
 	for spec in ch.CHANNELS:
-		if spec.cleared_on_init:
-			await clear_channel(guild, galaxy, spec.key)
+		if spec.cleared_on_init and not (keep_roles and spec.key in ch.REUSED_CHATS):
+			await clear_channel(guild, galaxy, spec.key, archive)
 		permanent = get_channel(guild, galaxy, spec.key)
 		if permanent is not None:
 			await strip_member_overwrites(permanent)
@@ -534,19 +911,21 @@ async def open_to_everyone(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
 	fleet_status = get_channel(guild, galaxy, ch.FLEET_STATUS)
 	if fleet_status is not None:
 		targets.append((fleet_status, READ_ONLY_TEXT))
+	crew_roles = {c.get(ch.SHIP_ROLE) for c in galaxy.discord.ship_channels.values()}
 	failed: list[str] = []
 
 	async def open_one(
 		channel: GuildChannel, overwrite: discord.PermissionOverwrite
 	) -> None:
 		# Players' own overwrites (e.g. no speaking, no history) would beat @everyone's,
-		# so they go too; role overwrites (control, press...) are kept.
+		# so they go too, and so do crew roles' (read-only in their pregame channel);
+		# other role overwrites (control, press...) are kept.
 		wanted: dict[
 			discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite
 		] = {
 			target: o
 			for target, o in channel.overwrites.items()
-			if isinstance(target, discord.Role)
+			if isinstance(target, discord.Role) and target.id not in crew_roles
 		}
 		wanted[everyone] = overwrite
 		if channel.overwrites == wanted:
@@ -580,10 +959,12 @@ async def announce_everywhere(guild: discord.Guild, galaxy: Galaxy, text: str) -
 	await asyncio.gather(*(send(channel) for channel in targets))
 
 
-async def reset_control(control: discord.Role, *, keep: discord.Member) -> None:
-	"""Leaves `keep` as the only controller, so nobody else can claim control with /gm
-	before they approve it."""
-	for member in control.members:
+async def reset_control(
+	control: discord.Role, *, keep: discord.Member, keep_others: bool = False
+) -> None:
+	"""Makes `keep` a controller, and the only one unless `keep_others`, so nobody else
+	can claim control with /gm before they approve it."""
+	for member in [] if keep_others else control.members:
 		if member.id != keep.id:
 			await member.remove_roles(control, reason="ADAMA: new game")
 	if control not in keep.roles:
@@ -736,9 +1117,7 @@ async def give_pda(
 		},
 	)
 	galaxy.discord.pdas[member.id] = pda.id
-	await pda.send(
-		f"{member.mention}, this is your PDA: your private notebook. Control can message you here."
-	)
+	await pda.send(f"{member.mention}, {PDA_GREETING}")
 	return pda
 
 
@@ -772,6 +1151,60 @@ async def admit_to_lobby(
 	if pda:
 		await give_pda(guild, galaxy, member)
 	galaxy.discord.admitted.append(member.id)
+
+
+MENTIONS_PER_LINE = 50
+
+
+async def admit_role_holders(
+	guild: discord.Guild, galaxy: Galaxy, role_names: list[str]
+) -> list[str]:
+	"""Puts everyone with one of these roles in the pregame lobby with a PDA, whatever the
+	player limit, without them reacting. Returns a report line per role."""
+	holders: dict[int, discord.Member] = {}
+	lines: list[str] = []
+	lobby = galaxy.discord
+	for name in role_names:
+		# By name, as /startgame reads them.
+		members = {
+			m.id: m
+			for role in guild.roles
+			if role.name == name
+			for m in role.members
+			if not m.bot
+		}
+		holders |= members
+		mentions = [m.mention for m in members.values()]
+		# Short enough lines that a message is never split inside a mention.
+		rows = [
+			", ".join(mentions[n : n + MENTIONS_PER_LINE])
+			for n in range(0, len(mentions), MENTIONS_PER_LINE)
+		]
+		lines.append(f"- {name} ({len(members)}): " + ("\n".join(rows) or "nobody"))
+	new = [m for m in holders.values() if m.id not in lobby.admitted]
+	if not new:
+		return lines
+
+	# One edit per lobby channel, rather than one per person.
+	for key, overwrite in LOBBY_ACCESS.items():
+		channel = get_channel(guild, galaxy, key)
+		if channel is not None:
+			overwrites = dict(channel.overwrites)
+			overwrites.update({m: overwrite for m in new})
+			await channel.edit(overwrites=overwrites)
+	for member in new:
+		lobby.admitted.append(member.id)
+		if member.id in lobby.queue:
+			lobby.queue.remove(member.id)  # they reacted, so they can un-react too
+		else:
+			lobby.admitted_by_role.add(member.id)
+	for member in new:
+		try:
+			await give_pda(guild, galaxy, member)
+		except discord.HTTPException:
+			logger.exception("Couldn't give %s a PDA", member)
+			lines.append(f"- Discord wouldn't make a PDA for {member.mention}.")
+	return lines
 
 
 async def leave_lobby_for_game(

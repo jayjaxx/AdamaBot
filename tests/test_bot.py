@@ -674,3 +674,111 @@ def test_pda_names_are_safe_channel_names():
 	assert pda_name("🐺", "🐺") == "pda-player"
 	long = pda_name("a" * 200, "x")
 	assert len(long) == 100 and long.startswith("pda-a")
+
+
+# Reactions to the start message made while the bot was offline.
+
+
+def catch_up(monkeypatch, reacted, *, queue=(), admitted=(), limit=10, **options):
+	"""Runs the start-up catch-up in a server of members 1-9 (99 is the bot, which
+	reacts first) and returns the galaxy and the lobby calls made to control."""
+	from adama import discord_ops as ops
+	from adama.cogs.game import JOIN_EMOJI
+	from adama.models.galaxy import STATE_INITIALIZING
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("GameCommands")
+	galaxy = Galaxy(1, state=options.get("state", STATE_INITIALIZING))
+	galaxy.player_limit = limit
+	galaxy.discord.start_message_id = 500
+	galaxy.discord.queue, galaxy.discord.admitted = list(queue), list(admitted)
+	galaxy.discord.admitted_by_role = set(options.get("by_role", ()))
+	for user_id in options.get("players", ()):
+		id = f"{user_id:04d}"
+		galaxy.players[id] = Player(id=id, discord_user_id=user_id)
+	members = {
+		n: SimpleNamespace(id=n, bot=n == 99, roles=[], mention=f"<@{n}>")
+		for n in [*range(1, 10), 99]
+	}
+	guild = SimpleNamespace(id=1, name="Test", get_member=members.get)
+
+	async def users():
+		for user_id in [99, *reacted]:
+			yield SimpleNamespace(id=user_id)
+
+	reaction = SimpleNamespace(
+		emoji=JOIN_EMOJI, me=options.get("me", True), users=users
+	)
+
+	class Starting(discord.TextChannel):
+		def __init__(self):
+			pass
+
+		async def fetch_message(self, id):
+			assert id == 500
+			if options.get("down"):
+				response = SimpleNamespace(status=503, reason="down")
+				raise discord.DiscordServerError(response, "down")
+			return SimpleNamespace(reactions=[reaction])
+
+	async def admit(guild, galaxy, member, *, pda=True):
+		galaxy.discord.admitted.append(member.id)
+
+	async def remove(guild, galaxy, member):
+		galaxy.discord.admitted.remove(member.id)
+
+	calls = []
+
+	async def lobby_call(guild, galaxy, text):
+		calls.append(text)
+
+	monkeypatch.setattr(ops, "get_channel", lambda *args: Starting())
+	monkeypatch.setattr(ops, "admit_to_lobby", admit)
+	monkeypatch.setattr(ops, "remove_from_lobby", remove)
+	monkeypatch.setattr(cog, "_lobby_call", lobby_call)
+	asyncio.run(cog.catch_up_lobby(guild, galaxy))
+	return galaxy, calls
+
+
+def test_lobby_catches_up_on_missed_reactions(monkeypatch):
+	# 2 left while the bot was down; 3 joined; 42 has left the server.
+	galaxy, _ = catch_up(monkeypatch, [1, 3, 42], admitted=[1, 2])
+	assert galaxy.discord.admitted == [1, 3] and galaxy.discord.queue == []
+
+
+def test_lobby_catch_up_keeps_people_admitted_by_role(monkeypatch):
+	# 1 never reacted; 2 has since, so their reaction counts from now on.
+	galaxy, _ = catch_up(monkeypatch, [2], admitted=[1, 2, 3], by_role=[1, 2])
+	assert galaxy.discord.admitted == [1, 2]
+	assert galaxy.discord.admitted_by_role == {1}
+
+
+def test_lobby_catch_up_keeps_the_queue_order_and_limit(monkeypatch):
+	# 1's place goes to 3, who was already queued, not to 2, who reacted since.
+	galaxy, _ = catch_up(monkeypatch, [2, 3, 4], queue=[3, 5, 4], admitted=[1], limit=1)
+	assert galaxy.discord.admitted == [3] and galaxy.discord.queue == [4, 2]
+
+
+def test_lobby_catch_up_never_empties_the_lobby_by_mistake(monkeypatch):
+	for problem in ({"me": False}, {"down": True}, {"state": "idle"}):
+		galaxy, _ = catch_up(monkeypatch, [], queue=[2], admitted=[1], **problem)
+		assert galaxy.discord.admitted == [1] and galaxy.discord.queue == [2]
+
+
+def test_lobby_catch_up_mid_game_calls_control_for_new_people_only(monkeypatch):
+	galaxy, calls = catch_up(monkeypatch, [1, 2], state="in progress", players=[1])
+	assert galaxy.discord.admitted == [2]
+	assert len(calls) == 1 and "<@2>" in calls[0]
+
+
+def test_descriptions_fit_discords_limit():
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	for command in bot.tree.walk_commands():
+		assert len(command.description) <= 100, command.qualified_name
+		for option in getattr(command, "parameters", ()):
+			assert len(str(option.description)) <= 100, (
+				command.qualified_name,
+				option.name,
+			)

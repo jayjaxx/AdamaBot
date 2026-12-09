@@ -311,13 +311,18 @@ class EditingCommands(commands.Cog):
 				raise UserError("There is no control role.")
 			created = editing.conjure_ship(galaxy, name, coordinates)
 			await defer(interaction, ephemeral=True)
-			await ops.create_ship_channels(guild, galaxy, created, control)
-			await self.finish(
-				interaction,
-				galaxy,
-				[],
-				f"Conjured the {created.name} (`{created.id}`) at {created.coordinates}.",
-			)
+			pregame = await ops.create_ship_channels(guild, galaxy, created, control)
+			done = f"Conjured the {created.name} (`{created.id}`) at {created.coordinates}."
+			if pregame is not None:
+				done += f" {pregame.mention} is now its pregame channel."
+			if galaxy.discord.keep_roles and not galaxy.started:
+				# Save first, so a failure below can't lose the channels.
+				self.galaxies.save(galaxy)
+				lines = await ops.admit_role_holders(
+					guild, galaxy, [ch.crew_role_name(created.name)]
+				)
+				done += "\nPut in the lobby by role:\n" + "\n".join(lines)
+			await self.finish(interaction, galaxy, [], done)
 
 	@app_commands.command(
 		name="teleportship",

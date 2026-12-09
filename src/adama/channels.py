@@ -123,6 +123,10 @@ CHANNELS = [
 
 SPECS = {spec.key: spec for spec in [*CATEGORIES, *CHANNELS]}
 
+# /startinitialization keep_roles reuses the server's own versions of these, with their
+# messages.
+REUSED_CHATS = (PREGAME_CHAT, CONTROL_CHAT)
+
 # Text channels (by name) where the bot ignores every command. All voice channels too.
 BLIND_TEXT_CHANNELS = {"general", "starting-games", "admin-chat", "pregame-chat"}
 
@@ -130,13 +134,19 @@ PDA_CATEGORY = "PDAs"
 # PDAs of people who left the lobby are kept until a new one would go past this
 # (the 99-player cap).
 MAX_PDAS = 99
+# Where /startinitialization safemode moves channels instead of deleting them.
+ARCHIVE_CATEGORY = "ADAMA Archive"
 # Discord's limit on channels per category.
 CATEGORY_CHANNEL_LIMIT = 50
+# Discord's limit on channels per server, categories included.
+SERVER_CHANNEL_LIMIT = 500
 
 # Ship channel kinds, as made by /conjureship.
 SHIP_CATEGORY = "category"
 SHIP_HANGAR = "hangar"
 SHIP_BRIDGE = "bridge"
+# The crew's planning channel: opened by the crew role, read-only once the game starts.
+SHIP_PREGAME = "pregame"
 SHIP_VC_HANGAR = "vc_hangar"
 SHIP_VC_BRIDGE = "vc_bridge"
 SHIP_ROLE = "role"
@@ -148,6 +158,7 @@ def ship_channel_names(ship_name: str) -> dict[str, tuple[str, str]]:
 		SHIP_CATEGORY: ("category", ship_name),
 		SHIP_HANGAR: (TEXT, f"{ship_name}-hangar"),
 		SHIP_BRIDGE: (TEXT, f"{ship_name}-bridge"),
+		SHIP_PREGAME: (TEXT, f"{ship_name}-pregame"),
 		SHIP_VC_HANGAR: (VOICE, f"{ship_name} Hangar"),
 		SHIP_VC_BRIDGE: (VOICE, f"{ship_name} Bridge"),
 		"vc_ready_room": (VOICE, f"{ship_name} Ready Room"),
@@ -166,6 +177,29 @@ def _channel_safe(text: str) -> str:
 		unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 	)
 	return re.sub(r"[^a-z0-9_]+", "-", ascii_text.lower()).strip("-_")
+
+
+def name_key(name: str) -> str:
+	"""A name reduced to its letters and digits (of any alphabet, without accents), so
+	"Star Alpha", "star-alpha" and "staralpha" compare equal."""
+	text = unicodedata.normalize("NFKD", name.casefold())
+	return "".join(c for c in text if c.isalnum())
+
+
+def is_named_like(channel_name: str, key: str) -> bool:
+	"""Whether a channel has a permanent channel's name, give or take punctuation."""
+	return name_key(channel_name) == name_key(SPECS[key].name)
+
+
+def is_ship_pregame(channel_name: str, ship_name: str | None = None) -> bool:
+	"""Whether a text channel is named like a ship's pregame channel: `ship_name`'s, or
+	any ship's if None."""
+	if channel_name.startswith("pda-"):
+		return False  # someone nicknamed "Pregame"
+	key = name_key(channel_name)
+	if ship_name is None:
+		return key.endswith("pregame") and key != "pregame"
+	return key == name_key(f"{ship_name}-pregame")
 
 
 def pda_name(display_name: str, username: str) -> str:
