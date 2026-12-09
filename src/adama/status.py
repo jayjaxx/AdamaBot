@@ -291,7 +291,9 @@ def fleet_status(galaxy: Galaxy) -> str:
 					f", commanded by the {galaxy.ships[coords.commanding_ship].name}"
 				)
 		lines.append(header)
-		for ship in ships:
+		for n, ship in enumerate(ships):
+			if n:
+				lines.append("")  # a blank line between ships
 			flags = [
 				f
 				for f, on in (
