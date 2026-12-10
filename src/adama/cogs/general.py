@@ -12,6 +12,7 @@ from adama.bot import AdamaBot, defer, reply
 from adama.cogs._shared import OFFICES, choices, command_offices, ship_for_channel
 from adama.models.galaxy import Galaxy
 from adama.models.player import Player
+from adama.names import plain_name, with_names
 from adama.perms import UserError, is_gm
 from adama.rules.players import player_coordinates
 from adama.status import (
@@ -220,6 +221,7 @@ class GeneralCommands(commands.Cog):
 		text = f"{ping}: {interaction.user.mention}{where} summons {whom} from {link}"
 		if message:
 			text += f":\n> {message}"
+		own_pda = galaxy.discord.pdas.get(interaction.user.id)
 		await ops.send_call(
 			chat,
 			galaxy,
@@ -227,6 +229,14 @@ class GeneralCommands(commands.Cog):
 			allowed_mentions=allowed,
 			pinged=picked.id if picked else None,
 		)
+		if isinstance(channel, discord.TextChannel) and channel.id == own_pda:
+			# The reply is only shown once, so leave them a copy of what they asked.
+			copy = f"You summoned {plain_name(picked) if picked else 'control'}"
+			copy += f":\n> {with_names(guild, message)}" if message else "."
+			try:
+				await ops.send_long(channel, copy)
+			except discord.HTTPException:
+				logger.warning("Couldn't copy a summons to #%s", channel.name)
 		done = (
 			f"{picked.display_name} has been summoned."
 			if picked is not None

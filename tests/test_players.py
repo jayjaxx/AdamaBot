@@ -1240,3 +1240,46 @@ def test_a_servers_own_tabloid_is_opened_when_picked_up(monkeypatch):
 	theirs.overwrites[guild.default_role] = hidden
 	asyncio.run(ops.ensure_server(guild, g, roles))
 	assert theirs.overwrites[guild.default_role] == hidden
+
+
+def test_summoning_control_from_your_pda_leaves_a_copy_there(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("GeneralCommands")
+	calls, copies = [], []
+
+	async def nothing(*args, **kwargs):
+		return None
+
+	async def send_call(chat, galaxy, text, **kwargs):
+		calls.append(text)
+
+	async def send(text, **kwargs):
+		copies.append(text)
+
+	monkeypatch.setitem(cog.control.callback.__globals__, "reply", nothing)
+	monkeypatch.setattr(ops, "send_call", send_call)
+	monkeypatch.setattr(ops, "get_text", lambda *args: None)
+	guild, g = _Guild(), Galaxy(1)
+	guild.id, guild.get_member, guild.roles = 1, lambda id: None, []
+	monkeypatch.setattr(cog.galaxies, "get", lambda id: g)
+	pda, hangar = _text_channel(50, "pda-p1"), _text_channel(60, "aegis-hangar")
+	pda.send = hangar.send = send
+	g.discord.pdas = {1: 50}
+
+	def summon(user, channel, message):
+		interaction = SimpleNamespace(guild=guild, user=_Holder(user), channel=channel)
+		asyncio.run(cog.control.callback(cog, interaction, message))
+
+	summon(1, pda, "Can I bribe them?")
+	summon(1, pda, None)
+	assert copies == [
+		"You summoned control:\n> Can I bribe them?",
+		"You summoned control.",
+	]
+	# Not from elsewhere, nor for a controller in someone else's PDA.
+	summon(1, hangar, "Help")
+	summon(2, pda, "Help")
+	assert len(copies) == 2 and len(calls) == 4
