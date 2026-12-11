@@ -555,3 +555,94 @@ def test_a_unit_listed_twice_is_only_damaged_once():
 	hangar.units_used_this_turn = ["0170", "0170"]
 	editing.damage(g, hangar.id, random.Random(0))
 	assert aegis.units["0170"].damaged
+
+
+def test_combat_channels_hear_ships_jump_away_and_arrive():
+	from test_travel_rules import ready_to_jump
+
+	from adama.rules import COMBAT
+
+	def heard(notices):
+		return [(n.id, n.text, n.ping) for n in notices if n.target == COMBAT]
+
+	g = galaxy()
+	aegis = ready_to_jump(g)
+	origin = aegis.coordinates
+	# Nothing without a lockdown.
+	_, notices = jumps.start_jump(g, aegis)
+	assert heard(notices) == [] and heard(jumps.abort_jump(g, aegis)) == []
+
+	for coordinates in (origin, "55555"):
+		g.get_or_create_coordinates(coordinates).locked_down = True
+	_, notices = jumps.start_jump(g, aegis)
+	[(where, text, ping)] = heard(notices)
+	# The destination isn't given away.
+	assert where == origin and "55555" not in text and not ping
+	[(where, text, _)] = heard(jumps.abort_jump(g, aegis))
+	assert where == origin and "aborted" in text
+
+	jump, _ = jumps.start_jump(g, aegis)
+	moved = jumps.complete_jump(g, jump)
+	assert heard(moved.notices) == [
+		(origin, "The Aegis has jumped away.", True),
+		("55555", "The Aegis has arrived.", True),
+	]
+
+
+def test_forced_jumps_need_no_fuel_or_working_drive():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	jumps.set_coords(aegis, "55555")
+	aegis.resources.fuel = 0
+	drive = next(s for s in aegis.stations.values() if s.name == jumps.JUMP_DRIVE)
+	drive.damaged, drive.exhausted = True, False
+	with pytest.raises(GameError, match="activated"):
+		jumps.start_jump(g, aegis)
+	jump, notices = jumps.start_jump(g, aegis, force=True)
+	alert = next(n.text for n in notices if n.target == CONTROL)
+	assert "forced by control, no fuel used" in alert
+	jumps.complete_jump(g, jump)
+	assert aegis.coordinates == "55555" and aegis.resources.fuel == 0
+	# It still needs coordinates, and isolation still stops it.
+	with pytest.raises(GameError, match="No jump coordinates"):
+		jumps.start_jump(g, aegis, force=True)
+	jumps.set_coords(aegis, "66666")
+	jumps.isolate(g, aegis)
+	with pytest.raises(GameError, match="can't jump"):
+		jumps.start_jump(g, aegis, force=True)
+
+
+def test_combat_channel_hears_of_jumps_it_would_otherwise_miss():
+	from test_travel_rules import ready_to_jump
+
+	from adama.rules import COMBAT
+
+	g = galaxy()
+	aegis = ready_to_jump(g)
+	jumps.start_jump(g, aegis)
+	_, change = combat.lockdown(g, aegis.coordinates, aegis)
+	heard = [n.text for n in change.notices if n.target == COMBAT]
+	assert heard == ["The Aegis is already preparing to jump away."]
+	# Destroyed during the countdown.
+	notices = editing.destroy_ship(g, aegis)
+	assert any(n.target == COMBAT and "destroyed" in n.text for n in notices)
+	with pytest.raises(GameError, match="destroyed"):
+		jumps.start_jump(g, aegis, force=True)
+
+
+def test_ships_never_jump_to_where_they_are():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	jumps.set_coords(aegis, "55555")
+	jumps.sub_coords(aegis, "55555")
+	moved = jumps.teleport_ship(g, aegis, "55555")
+	assert aegis.next_coordinates == aegis.sabotage_coordinates == ""
+	assert any(n.target == BRIDGE and "cleared" in n.text for n in moved.notices)
+	# Other coordinates are kept.
+	jumps.set_coords(aegis, "66666")
+	assert "cleared" not in str(jumps.teleport_ship(g, aegis, "77777").notices)
+	assert aegis.next_coordinates == "66666"
+	# A game saved with them already matching.
+	aegis.next_coordinates = aegis.coordinates
+	with pytest.raises(GameError, match="already at"):
+		jumps.start_jump(g, aegis, force=True)

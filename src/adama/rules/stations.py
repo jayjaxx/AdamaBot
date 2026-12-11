@@ -85,6 +85,41 @@ def pick_crew(
 	return crew
 
 
+def available_patients(ship: Ship) -> list[Unit]:
+	"""Units aboard a Sickbay could treat right now, whatever their affiliation."""
+	return [u for u in ship.units.values() if u.damaged and not u.exhausted]
+
+
+def pick_patient(ship: Ship, station: Station, unit_id: str | None) -> Unit | None:
+	"""The damaged unit a Sickbay takes as an input (None for every other station)."""
+	if station.name != SICKBAY:
+		if unit_id is not None:
+			raise GameError(f"Only a {SICKBAY} takes a patient, not {station.name}.")
+		return None
+	if unit_id is None:
+		listed = ", ".join(f"`{u.id}` {u.name}" for u in available_patients(ship))
+		raise GameError(
+			f"{station.name} needs a damaged unit to treat: set patient to one aboard "
+			f"the {ship.name} that isn't exhausted ({listed or 'there are none'})."
+		)
+	unit = ship.units.get(unit_id.strip())
+	if unit is None:
+		raise GameError(f"Unit `{unit_id}` isn't aboard the {ship.name}.")
+	if not unit.damaged:
+		raise GameError(f"`{unit.id}` {unit.name} isn't damaged.")
+	if unit.exhausted:
+		raise GameError(f"`{unit.id}` {unit.name} is exhausted.")
+	return unit
+
+
+def discharge(galaxy: Galaxy, unit: Unit) -> None:
+	"""Ends the unit's treatment, so what happens to the Sickbay no longer matters to it."""
+	for _, station in galaxy.iter_stations():
+		if unit.id in station.patients:
+			station.patients.remove(unit.id)
+			station.units_used_this_turn.remove(unit.id)
+
+
 def find_station(galaxy: Galaxy, station_id: str) -> tuple[Ship, Station]:
 	for ship, station in galaxy.iter_stations():
 		if station.id == station_id:
@@ -175,8 +210,10 @@ def activate(
 	*,
 	late: set[str] | None = None,
 	labour: str | None = None,
+	patient_id: str | None = None,
 ) -> list[Notice]:
-	"""/activate: spends inputs and crew, gains outputs. While the ship's coordinates
+	"""/activate: spends inputs and crew, gains outputs. A Sickbay also takes a damaged
+	unit, healed at /endturn unless the Sickbay is damaged first. While the ship's coordinates
 	are in lockdown the cog passes the galaxy's late activations: a start-of-turn
 	station activated then is added to them and control is alerted."""
 	station = station_on(ship, station_id)
@@ -200,14 +237,17 @@ def activate(
 		crew_needed(station, station.input, labour is not None),
 		unit_ids,
 	)
+	patient = pick_patient(ship, station, patient_id)
 
 	_pay(ship, cost)
-	for unit in crew:
+	for unit in [*crew, patient] if patient else crew:
 		unit.exhausted = True
 		# A refreshed unit may crew a reusable station twice: list it once, or one
 		# /damage would damage and then destroy it.
 		if unit.id not in station.units_used_this_turn:
 			station.units_used_this_turn.append(unit.id)
+	if patient and patient.id not in station.patients:
+		station.patients.append(patient.id)
 	_gain(ship, gain)
 	if chosen and chosen.morale_modifier:
 		ship.morale_roll_modifiers.temp += chosen.morale_modifier
@@ -218,6 +258,11 @@ def activate(
 		f" ({chosen.name})" if chosen else ""
 	)
 	text += f" with {_crew_text(crew, labour)}. Spent {_resources_text(cost)}, gained {_resources_text(gain)}."
+	if patient:
+		text += (
+			f" `{patient.id}` {patient.name} is being treated: it will be healed at the "
+			f"end of the turn, unless the {station.name} is damaged first."
+		)
 	if chosen and chosen.morale_modifier:
 		text += f" {chosen.morale_modifier:+d} to this turn's morale roll."
 	if station.description:
@@ -385,13 +430,14 @@ def damage(galaxy: Galaxy, target: str, rng: random.Random) -> tuple[str, list[N
 		if r
 	]
 	station.units_used_this_turn.clear()
+	station.patients.clear()
 	if ship.name == AEGIS:
 		ship.damage_taken_this_turn += 1
 	text = f"`{station.id}` **{station.name}** has been damaged."
 	if station.damaged_description:
 		text += f"\n> {station.damaged_description}"
 	if hurt:
-		text += "\nCrew who worked it this turn: " + "; ".join(hurt) + "."
+		text += "\nUnits used there this turn: " + "; ".join(hurt) + "."
 	notices = [Notice(BRIDGE, text, ship.id)]
 	if station.alert_gm_on_damage:
 		notices.append(

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from adama.models.galaxy import Galaxy
 from adama.models.player import Player
 from adama.models.ship import RATION_LEVELS, Ship
+from adama.models.station import Station
 from adama.rules import BRIDGE, BROADCAST, CONTROL, PDA, GameError, Notice
 from adama.rules.players import (
 	START_OF_TURN_BROADCAST,
@@ -197,6 +198,23 @@ class EndTurn:
 	unpermitted: list[Player] = field(default_factory=list)
 
 
+def _heal_patients(galaxy: Galaxy, ship: Ship, station: Station) -> list[Notice]:
+	"""Heals the units a Sickbay took in this turn, unless its ship was destroyed.
+	Damaging the Sickbay clears them first."""
+	notices = []
+	for unit in galaxy.iter_units() if not ship.destroyed else ():
+		if unit.id in station.patients and unit.damaged:
+			unit.damaged = False
+			text = (
+				f"`{unit.id}` {unit.name} has been healed in the {ship.name}'s Sickbay."
+			)
+			# The Sickbay's ship, and the unit's own if it's from another one.
+			for bridge in dict.fromkeys((ship.id, unit.affiliation)):
+				notices.append(Notice(BRIDGE, text, bridge))
+	station.patients.clear()
+	return notices
+
+
 def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 	"""/endturn. With ships yet to roll, the first attempt is refused; a second one forces
 	the turn to end. Control is alerted both times."""
@@ -239,6 +257,7 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 		for station in ship.stations.values():
 			station.exhausted = False
 			station.units_used_this_turn.clear()
+			notices += _heal_patients(galaxy, ship, station)
 		ship.morale_roll_modifiers.temp = 0
 		ship.damage_taken_this_turn = 0
 		ship.morale_rolled_this_turn = False

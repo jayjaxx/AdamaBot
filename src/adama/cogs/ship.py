@@ -128,6 +128,20 @@ class ShipCommands(commands.Cog):
 			current,
 		)
 
+	async def patient_autocomplete(
+		self, interaction: discord.Interaction, current: str
+	):
+		ship = self.channel_ship(interaction)
+		station = (
+			ship.stations.get(str(interaction.namespace.station)) if ship else None
+		)
+		if ship is None or station is None or station.name != st_rules.SICKBAY:
+			return []
+		return choices(
+			[(f"{u.id} {u.name}", u.id) for u in st_rules.available_patients(ship)],
+			current,
+		)
+
 	async def on_foot_autocomplete(
 		self, interaction: discord.Interaction, current: str
 	):
@@ -370,6 +384,7 @@ class ShipCommands(commands.Cog):
 		choose_crew: bool,
 		run,
 		labour: bool = False,
+		patient: str | None = None,
 	) -> None:
 		"""Runs `run(unit_ids)` now (crew picked automatically) or after a crew pick-list."""
 		if not choose_crew:
@@ -380,6 +395,9 @@ class ShipCommands(commands.Cog):
 			galaxy, interaction, ch.SHIP_BRIDGE, gm=self.gm(interaction), crew=True
 		)
 		station = st_rules.station_on(ship, station_id)
+		if not repair:
+			# Refuse a bad patient before the player picks any crew.
+			st_rules.pick_patient(ship, station, patient)
 		cost = station.repair_cost if repair else station.input
 		# A Prisoner Labour card fills one untrained slot.
 		needed = st_rules.crew_needed(station, cost, labour)
@@ -406,12 +424,14 @@ class ShipCommands(commands.Cog):
 	@app_commands.describe(
 		station="The station to activate",
 		mode="For stations with a choice of output",
+		patient="Sickbay only: the damaged unit to heal at the end of the turn",
 		choose_crew="Pick the crew yourself (otherwise untrained crew is used first)",
 		prisoner_labour="A Prisoner Labour card you hold, as one untrained crew",
 	)
 	@app_commands.autocomplete(
 		station=station_autocomplete,
 		mode=mode_autocomplete,
+		patient=patient_autocomplete,
 		prisoner_labour=labour_autocomplete,
 	)
 	async def activate(
@@ -421,6 +441,7 @@ class ShipCommands(commands.Cog):
 		mode: str | None = None,
 		choose_crew: bool = False,
 		prisoner_labour: str | None = None,
+		patient: str | None = None,
 	):
 		async def run(i: discord.Interaction, unit_ids: list[str] | None) -> None:
 			assert i.guild is not None
@@ -439,6 +460,7 @@ class ShipCommands(commands.Cog):
 					if coords is not None and coords.locked_down
 					else None,
 					labour=labour_rules.label(card) if card else None,
+					patient_id=patient,
 				)
 				if card:
 					labour_rules.put_to_work(
@@ -447,7 +469,13 @@ class ShipCommands(commands.Cog):
 				await self.finish(i, galaxy, notices, "Activated.")
 
 		await self._with_crew(
-			interaction, station, False, choose_crew, run, prisoner_labour is not None
+			interaction,
+			station,
+			False,
+			choose_crew,
+			run,
+			prisoner_labour is not None,
+			patient,
 		)
 
 	@app_commands.command(

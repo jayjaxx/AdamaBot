@@ -1439,9 +1439,13 @@ async def post_notices(
 ) -> None:
 	"""Posts every notice. Different channels are posted to at the same time (each has
 	its own rate limit); notices for the same channel keep their order. A notice with
-	`ping` mentions the control role (found through `roles`) or, in a PDA, its owner;
+	`ping` mentions the control role (found through `roles`), in a combat channel the
+	first responder role (which only reaches those who can see it) or, in a PDA, its owner;
 	one with `claim` is offered to control to take (see `take_call`)."""
 	control = get_control_role(guild, roles) if roles else None
+	responders = (
+		discord.utils.get(guild.roles, name=roles.FIRST_RESPONDER) if roles else None
+	)
 	Queued = tuple[str, discord.AllowedMentions, bool]
 	queues: dict[int, tuple[discord.TextChannel, list[Queued]]] = {}
 	for notice in notices:
@@ -1449,6 +1453,7 @@ async def post_notices(
 		if isinstance(channel, discord.TextChannel):
 			text, mentions = notice.text + link_line(guild, galaxy, notice), NO_MENTIONS
 			owner = galaxy.players.get(notice.id) if notice.target == PDA else None
+			pinged_role = responders if notice.target == COMBAT else control
 			if notice.ping and owner is not None:
 				text = f"<@{owner.discord_user_id}> {text}"
 				mentions = discord.AllowedMentions(
@@ -1456,10 +1461,10 @@ async def post_notices(
 					roles=False,
 					everyone=False,
 				)
-			elif notice.ping and control is not None:
-				text = f"{control.mention} {text}"
+			elif notice.ping and pinged_role is not None:
+				text = f"{pinged_role.mention} {text}"
 				mentions = discord.AllowedMentions(
-					roles=[control], users=False, everyone=False
+					roles=[pinged_role], users=False, everyone=False
 				)
 			if notice.target == CONTROL:
 				# send_call does this itself.

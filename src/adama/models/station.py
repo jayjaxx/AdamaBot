@@ -31,6 +31,11 @@ class StationMode:
 		)
 
 
+# The Sickbay card before the bot healed its patients itself.
+OLD_SICKBAY_DESCRIPTION = "Heal 1 wounded crew (call control)"
+SICKBAY_DESCRIPTION = "Heal 1 wounded crew at the end of the turn"
+
+
 @dataclass
 class Station:
 	id: str
@@ -50,6 +55,8 @@ class Station:
 	repair_cost: StationCost = field(default_factory=StationCost)
 	modes: list[StationMode] = field(default_factory=list)
 	units_used_this_turn: list[str] = field(default_factory=list)
+	# Units a Sickbay heals at /endturn (also listed in units_used_this_turn).
+	patients: list[str] = field(default_factory=list)
 
 	def to_dict(self) -> dict[str, Any]:
 		return {
@@ -69,10 +76,18 @@ class Station:
 			"repair_cost": self.repair_cost.to_dict(),
 			"modes": [mode.to_dict() for mode in self.modes],
 			"units_used_this_turn": list(self.units_used_this_turn),
+			**({"patients": list(self.patients)} if self.patients else {}),
 		}
 
 	@classmethod
 	def from_dict(cls, id: str, data: dict[str, Any]) -> Self:
+		if data["description"] == OLD_SICKBAY_DESCRIPTION:
+			# Saved before then: control no longer needs calling.
+			data = {
+				**data,
+				"description": SICKBAY_DESCRIPTION,
+				"alert_gm_on_use": False,
+			}
 		return cls(
 			id=id,
 			name=data["name"],
@@ -91,4 +106,5 @@ class Station:
 			repair_cost=StationCost.from_dict(data["repair_cost"]),
 			modes=[StationMode.from_dict(mode) for mode in data["modes"]],
 			units_used_this_turn=list(data["units_used_this_turn"]),
+			patients=list(data.get("patients", [])),
 		)

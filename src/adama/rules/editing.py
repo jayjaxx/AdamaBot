@@ -20,7 +20,7 @@ from adama.rules import (
 	Notice,
 )
 from adama.rules.jumps import check_coordinates
-from adama.rules.shuttles import cancel_launches_for_ship
+from adama.rules.shuttles import cancel_launches_for_ship, combat_notice
 from adama.rules import stations as st
 from adama.rules.stations import destroy_or_damage_unit, find_station
 
@@ -98,6 +98,7 @@ def heal_unit(galaxy: Galaxy, unit_id: str) -> tuple[str, list[Notice]]:
 	if not unit.damaged:
 		raise GameError(f"`{unit.id}` {unit.name} isn't damaged.")
 	unit.damaged = False
+	st.discharge(galaxy, unit)
 	text = f"`{unit.id}` {unit.name} has been repaired."
 	return text, _unit_bridge(unit, text)
 
@@ -125,6 +126,7 @@ def teleport_unit(
 		raise GameError(f"`{unit.id}` {unit.name} is already aboard {where}.")
 	del holder[unit.id]
 	units[unit.id] = unit
+	st.discharge(galaxy, unit)
 	text = f"`{unit.id}` {unit.name} was moved to {where}."
 	return text, _unit_bridge(unit, text)
 
@@ -279,7 +281,22 @@ def destroy_station(galaxy: Galaxy, station_id: str) -> tuple[str, list[Notice]]
 	ship, station = find_station(galaxy, station_id)
 	del ship.stations[station.id]
 	text = f"`{station.id}` {station.name} has been destroyed."
-	return text, [Notice(BRIDGE, text, ship.id)]
+	notices = [Notice(BRIDGE, text, ship.id)]
+	patients = [
+		f"`{u.id}` {u.name}" for u in galaxy.iter_units() if u.id in station.patients
+	]
+	if patients:
+		notices.append(
+			Notice(
+				CONTROL,
+				f"`{station.id}` {station.name} on the {ship.name} was destroyed while "
+				f"treating {', '.join(patients)}, which won't be healed at the end of "
+				"the turn. Decide what happens to it.",
+				claim=True,
+				links=((BRIDGE, ship.id),),
+			)
+		)
+	return text, notices
 
 
 # Ships
@@ -316,6 +333,7 @@ def destroy_ship(galaxy: Galaxy, ship: Ship) -> list[Notice]:
 	for other in galaxy.ships_at(ship.coordinates):
 		notices.append(Notice(HANGAR, destroyed, other.id))
 		notices.append(Notice(BRIDGE, destroyed, other.id))
+	notices += combat_notice(galaxy, ship.coordinates, destroyed)
 	if galaxy.brig_ship == ship.id:
 		notices.append(Notice(BRIG, destroyed))
 	if galaxy.council_chambers_ship == ship.id:

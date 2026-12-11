@@ -6,11 +6,14 @@ import pytest
 
 from adama.models import Galaxy, Player
 from adama.models.galaxy import STATE_IN_PROGRESS
+from adama.models.station import Station
 from adama.rules import BRIDGE, CONTROL, PDA, GameError
+from adama.rules import editing
 from adama.rules import resources as res
 from adama.rules import stations as st
 from adama.rules import turns
 from adama.shipfiles import ShipFile, validate_ship_files
+from adama.status import format_station
 
 ROOT = Path(__file__).parent.parent
 
@@ -171,6 +174,119 @@ def test_damage_hurts_crew_who_worked_it_and_counts_for_the_aegis():
 	assert aegis.damage_taken_this_turn == 1
 	with pytest.raises(GameError, match="already damaged"):
 		st.damage(g, "0129", Dice())
+
+
+def treat(g: Galaxy, unit_id: str = "0170") -> list:
+	return st.activate(
+		g.ships["0100"], "0127", None, None, "@me", patient_id=unit_id
+	)  # the Aegis Sickbay
+
+
+def test_a_sickbay_heals_its_patient_at_the_end_of_the_turn():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	patient, sickbay = aegis.units["0170"], aegis.stations["0127"]
+	patient.damaged = True
+	patient.affiliation = "0200"
+	notices = treat(g)
+	assert "being treated" in notices[0].text
+	assert not any(n.target == CONTROL for n in notices)
+	assert patient.damaged and patient.exhausted and sickbay.patients == ["0170"]
+	assert "treating `0170`" in format_station(sickbay)
+	assert Station.from_dict("0127", sickbay.to_dict()) == sickbay  # survives a restart
+	for ship in g.ships.values():
+		ship.morale_rolled_this_turn = True
+	result = turns.end_turn(g)
+	assert not patient.damaged and not patient.exhausted and not sickbay.patients
+	healed = [n for n in result.notices if "`0170`" in n.text]
+	assert [(n.target, n.id) for n in healed] == [(BRIDGE, "0100"), (BRIDGE, "0200")]
+
+
+def test_damaging_a_sickbay_kills_its_patient():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	aegis.units["0170"].damaged = True
+	treat(g)
+	[medic] = [u for u in aegis.stations["0127"].units_used_this_turn if u != "0170"]
+	_, notices = st.damage(g, "0127", Dice())
+	assert "0170" not in aegis.units and aegis.units[medic].damaged
+	assert "was destroyed" in notices[0].text
+	# Repairing it doesn't bring anyone back or heal them.
+	st.undamage(g, "0127")
+	g.end_turn_warned = True
+	turns.end_turn(g)
+	assert aegis.units[medic].damaged
+
+
+def test_a_patient_healed_or_moved_by_control_is_discharged():
+	for leave in (
+		lambda g: editing.heal_unit(g, "0170"),
+		lambda g: editing.teleport_unit(g, "0170", "Dione"),
+	):
+		g = galaxy()
+		g.ships["0100"].units["0170"].damaged = True
+		treat(g)
+		leave(g)
+		sickbay = g.ships["0100"].stations["0127"]
+		assert not sickbay.patients and len(sickbay.units_used_this_turn) == 1
+		_, unit = editing.find_unit(g, "0170")
+		damaged = unit.damaged
+		st.damage(g, "0127", Dice())
+		assert editing.find_unit(g, "0170")[1].damaged == damaged
+
+
+def test_a_destroyed_ship_heals_no_patients():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	aegis.units["0170"].damaged = True
+	treat(g)
+	aegis.destroyed = True
+	g.end_turn_warned = True
+	result = turns.end_turn(g)
+	assert aegis.units["0170"].damaged and not aegis.stations["0127"].patients
+	assert not any("0170" in n.text for n in result.notices)
+
+
+def test_destroying_a_sickbay_tells_control_about_its_patient():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	aegis.units["0170"].damaged = True
+	treat(g)
+	_, notices = editing.destroy_station(g, "0127")
+	assert aegis.units["0170"].damaged
+	[alert] = [n for n in notices if n.target == CONTROL]
+	assert "0170" in alert.text and alert.claim
+	_, notices = editing.destroy_station(g, "0129")
+	assert not any(n.target == CONTROL for n in notices)
+
+
+def test_sickbays_saved_before_patients_stop_calling_control():
+	data = galaxy().ships["0100"].stations["0127"].to_dict()
+	current = dict(data)
+	data["description"] = "Heal 1 wounded crew (call control)"
+	data["alert_gm_on_use"] = True
+	assert Station.from_dict("0127", data).to_dict() == current
+
+
+def test_sickbay_patient_is_checked_before_anything_is_spent():
+	g = galaxy()
+	aegis = g.ships["0100"]
+	with pytest.raises(GameError, match="there are none"):
+		st.activate(aegis, "0127", None, None, "@me")
+	with pytest.raises(GameError, match="isn't damaged"):
+		treat(g)
+	with pytest.raises(GameError, match="isn't aboard"):
+		treat(g, "0270")
+	aegis.units["0170"].damaged = True
+	with pytest.raises(GameError, match="0170"):
+		st.activate(aegis, "0127", None, None, "@me")
+	with pytest.raises(GameError, match="Only a Sickbay"):
+		st.activate(aegis, "0129", None, None, "@me", patient_id="0170")
+	aegis.units["0170"].exhausted = True
+	with pytest.raises(GameError, match="exhausted"):
+		treat(g)
+	assert not aegis.stations["0127"].exhausted
+	assert not any(u.exhausted for u in aegis.units.values() if u.id != "0170")
 
 
 def test_damage_a_random_station_including_unusable_ones():

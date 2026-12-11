@@ -127,6 +127,7 @@ SHIP_SCHEMA = {
 				}
 			),
 			"units_used_this_turn": ListOf(STR),
+			"patients": Optional(ListOf(STR)),
 		}
 	),
 	"shuttles": MapOf(

@@ -1283,3 +1283,106 @@ def test_summoning_control_from_your_pda_leaves_a_copy_there(monkeypatch):
 	summon(1, hangar, "Help")
 	summon(2, pda, "Help")
 	assert len(copies) == 2 and len(calls) == 4
+
+
+def test_combat_notices_ping_first_responders():
+	from adama.config import RolesConfig
+	from adama.rules import COMBAT, Notice
+
+	guild, g = _Guild(), Galaxy(1)
+	roles = RolesConfig()
+	role = SimpleNamespace(id=5, name=roles.FIRST_RESPONDER, mention="<@&5>")
+	guild.roles, guild.get_member = [role], lambda id: None
+	combat = _text_channel(70, "combat-12903")
+	guild.made = {70: combat}
+	g.get_or_create_coordinates("12903").combat_text_channel_id = 70
+	sent = []
+
+	async def send(text, *, allowed_mentions):
+		sent.append((text, allowed_mentions.roles))
+
+	combat.send = send
+	notice = Notice(COMBAT, "The Aegis has arrived.", "12903", ping=True)
+	asyncio.run(ops.post_notices(guild, g, [notice], roles))
+	assert sent == [("<@&5> The Aegis has arrived.", [role])]
+
+
+def test_sickbay_patient_option(monkeypatch):
+	"""Suggested for Sickbays only, and refused before the player picks any crew."""
+	from test_bot import load_cogs, make_bot
+
+	from adama.models.station import Station
+	from adama.models.unit import Unit
+	from adama.rules import GameError
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("ShipCommands")
+	ship = Ship(id="0100", name="Aegis", coordinates="12903")
+	for id, name in (("0110", "Sickbay"), ("0111", "Workshop")):
+		ship.stations[id] = Station(id=id, name=name)
+		ship.stations[id].input.crew_amount = 1
+	ship.units["0170"] = Unit("0170", "Work Team", "0100", damaged=True)
+	ship.units["0171"] = Unit("0171", "Work Team", "0100")
+	monkeypatch.setattr(cog, "gm", lambda interaction: False)
+	monkeypatch.setattr(cog, "galaxy", lambda interaction: Galaxy(1))
+	monkeypatch.setattr(cog, "channel_ship", lambda interaction: ship)
+	# The loaded extension is its own copy of the module, so patch what the cog uses.
+	used = type(cog)._with_crew.__globals__
+	monkeypatch.setitem(used, "ship_here", lambda *args, **kwargs: ship)
+
+	def suggested(station):
+		interaction = SimpleNamespace(namespace=SimpleNamespace(station=station))
+		found = asyncio.run(cog.patient_autocomplete(interaction, ""))
+		return [choice.value for choice in found]
+
+	assert suggested("0110") == ["0170"]
+	assert suggested("0111") == suggested(None) == []
+	# No followup on this interaction: showing the crew list would fail.
+	with pytest.raises(GameError, match="needs a damaged unit"):
+		asyncio.run(
+			cog.activate.callback(cog, SimpleNamespace(), "0110", choose_crew=True)
+		)
+
+
+def test_only_control_can_force_a_jump(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("TravelCommands")
+	monkeypatch.setattr(cog, "gm", lambda interaction: False)
+	interaction = SimpleNamespace(guild=SimpleNamespace(id=1))
+	with pytest.raises(UserError, match="Only control"):
+		asyncio.run(cog.jump.callback(cog, interaction, force=True))
+
+
+def test_jump_countdown_starts_even_if_a_message_fails(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("TravelCommands")
+	g = Galaxy(1, state="in progress")
+	ship = Ship(id="0100", name="Aegis", coordinates="12903")
+	ship.next_coordinates = "55555"
+	g.ships[ship.id] = ship
+	started = []
+
+	async def fail(*args, **kwargs):
+		raise discord.HTTPException(SimpleNamespace(status=500, reason=""), "down")
+
+	def start_countdown(coroutine):
+		coroutine.close()
+		started.append(ship.jumping)
+
+	code = cog.jump.callback.__globals__
+	monkeypatch.setitem(code, "ship_here", lambda *args, **kwargs: ship)
+	monkeypatch.setattr(cog, "gm", lambda interaction: True)
+	monkeypatch.setattr(cog, "galaxy", lambda interaction: g)
+	monkeypatch.setattr(cog, "finish", fail)
+	monkeypatch.setattr(cog, "start_countdown", start_countdown)
+	interaction = SimpleNamespace(guild=SimpleNamespace(id=1))
+	with pytest.raises(discord.HTTPException):
+		asyncio.run(cog.jump.callback(cog, interaction, force=True))
+	assert started == [True]

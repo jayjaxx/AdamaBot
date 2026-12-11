@@ -34,9 +34,10 @@ class GameError(Exception):
 @dataclass(frozen=True)
 class Notice:
 	"""A message to post. `target` is HANGAR or BRIDGE (with a ship ID), PDA (with a
-	player ID), CONTROL (#control-chat), BROADCAST (#control-broadcasts), BRIG (#brig) or COUNCIL
-	(#council-chambers).
-	`ping` mentions the control role (CONTROL) or the PDA's owner (PDA). `claim` (CONTROL only) marks a
+	player ID), CONTROL (#control-chat), BROADCAST (#control-broadcasts), BRIG (#brig), COUNCIL
+	(#council-chambers) or COMBAT (with coordinates in lockdown).
+	`ping` mentions the control role (CONTROL), the PDA's owner (PDA) or the first
+	responders (COMBAT). `claim` (CONTROL only) marks a
 	call that needs a controller to act: the bot salutes it, and the first controller
 	to salute takes it. `links` are (target, id) pairs of channels the alert is
 	about, linked under it (e.g. the bridge with the problem, or a player's PDA)."""

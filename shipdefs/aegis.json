@@ -744,14 +744,14 @@
             },
             "0127": {
                 "name": "Sickbay",
-                "description": "Heal 1 wounded crew (call control)",
+                "description": "Heal 1 wounded crew at the end of the turn",
                 "usable": true,
                 "reusable": false,
                 "startofturn": false,
                 "exhausted": false,
                 "damaged": false,
                 "damaged_description": "-1 to ship morale rolls",
-                "alert_gm_on_use": true,
+                "alert_gm_on_use": false,
                 "alert_gm_on_damage": true,
                 "riot": false,
                 "input": {

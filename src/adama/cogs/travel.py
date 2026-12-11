@@ -156,13 +156,16 @@ class TravelCommands(commands.Cog):
 			started, notices = shuttle_rules.launch(
 				galaxy, player, ship, shuttle, destination
 			)
-			await self.finish(
-				interaction,
-				galaxy,
-				notices,
-				f"Launching in {shuttle_rules.LAUNCH_SECONDS} seconds.",
-			)
-		self.start_countdown(self._complete_launch(guild, started))
+			try:
+				await self.finish(
+					interaction,
+					galaxy,
+					notices,
+					f"Launching in {shuttle_rules.LAUNCH_SECONDS} seconds.",
+				)
+			finally:
+				# Even if a message fails, or the shuttle would be stuck launching.
+				self.start_countdown(self._complete_launch(guild, started))
 
 	async def _complete_launch(self, guild: discord.Guild, started: Launch) -> None:
 		await asyncio.sleep(shuttle_rules.LAUNCH_SECONDS)
@@ -323,21 +326,31 @@ class TravelCommands(commands.Cog):
 		extras=WHERE_BRIDGE,
 		description=f"Start the {jump_rules.JUMP_SECONDS}-second jump countdown to the set coordinates",
 	)
-	async def jump(self, interaction: discord.Interaction):
+	@app_commands.describe(
+		force="Control only: jump without using fuel, whatever state the Jump Drive is in"
+	)
+	async def jump(self, interaction: discord.Interaction, force: bool = False):
 		guild = interaction.guild
 		assert guild is not None
+		if force and not self.gm(interaction):
+			raise UserError("Only control can force a jump.")
 		async with self.galaxies.lock(guild.id):
 			galaxy = self.galaxy(interaction)
 			ship = ship_here(
 				galaxy, interaction, ch.SHIP_BRIDGE, gm=self.gm(interaction), crew=True
 			)
 			try:
-				started, notices = jump_rules.start_jump(galaxy, ship)
+				started, notices = jump_rules.start_jump(galaxy, ship, force=force)
 			except jump_rules.JumpRefused as refused:
 				await ops.post_notices(guild, galaxy, refused.notices)
 				raise
-			await self.finish(interaction, galaxy, notices, "Jump countdown started.")
-		self.start_countdown(self._complete_jump(guild, started))
+			try:
+				await self.finish(
+					interaction, galaxy, notices, "Jump countdown started."
+				)
+			finally:
+				# Even if a message fails, or the ship would be stuck jumping.
+				self.start_countdown(self._complete_jump(guild, started))
 
 	async def _complete_jump(self, guild: discord.Guild, started: Jump) -> None:
 		await asyncio.sleep(jump_rules.JUMP_SECONDS)
@@ -347,7 +360,7 @@ class TravelCommands(commands.Cog):
 			if moved is None:
 				return
 			self.galaxies.save(galaxy)
-			await ops.post_notices(guild, galaxy, moved.notices)
+			await ops.post_notices(guild, galaxy, moved.notices, self.roles)
 			await ops.sync_players(guild, galaxy, moved.resync)
 			await ops.update_fleet_status(guild, galaxy)
 

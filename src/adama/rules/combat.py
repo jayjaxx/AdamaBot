@@ -22,7 +22,7 @@ from adama.rules import (
 from adama.rules.jumps import check_coordinates
 from adama.rules.players import combat_coordinates, mention
 from adama.rules.resources import docked_shuttle
-from adama.rules.shuttles import cancel_launches_for_ship
+from adama.rules.shuttles import cancel_launches_for_ship, combat_notice
 from adama.rules.stations import AEGIS
 
 FIRST_RESPONDER = "first responder"
@@ -173,6 +173,12 @@ def lockdown(
 			Notice(HANGAR, alert, ship.id),
 			Notice(BRIDGE, alert, ship.id),
 		]
+		if ship.jumping:  # its countdown started before the lockdown
+			change.notices += combat_notice(
+				galaxy,
+				coordinates,
+				f"The {ship.name} is already preparing to jump away.",
+			)
 	if galaxy.council_chambers_ship in {ship.id for ship in ships}:
 		change.notices.append(Notice(COUNCIL, alert))
 	commanders = commanding_crew(galaxy, coords)

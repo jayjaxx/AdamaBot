@@ -16,7 +16,7 @@ from adama.rules import (
 	isolation,
 	sentence,
 )
-from adama.rules.shuttles import cancel_launches_for_ship
+from adama.rules.shuttles import cancel_launches_for_ship, combat_notice
 from adama.shipfiles import is_coordinates
 
 JUMP_SECONDS = 15
@@ -84,22 +84,31 @@ def _fuel_needed(galaxy: Galaxy, ship: Ship, destination: str) -> tuple[str, int
 	return distance, ship.fuel_consumption.get(distance)
 
 
-def start_jump(galaxy: Galaxy, ship: Ship) -> tuple[Jump, list[Notice]]:
-	"""/jump: starts the countdown. The cog finishes it with complete_jump."""
+def start_jump(
+	galaxy: Galaxy, ship: Ship, *, force: bool = False
+) -> tuple[Jump, list[Notice]]:
+	"""/jump: starts the countdown. The cog finishes it with complete_jump. Control can
+	`force` it: whatever state the Jump Drive is in, and without fuel."""
+	if ship.destroyed:
+		raise GameError(f"The {ship.name} has been destroyed.")
 	if not ship.next_coordinates:
 		raise GameError("No jump coordinates are set. Use /setcoords.")
-	drives = [s for s in ship.stations.values() if s.name == JUMP_DRIVE]
-	if not drives:
-		raise GameError(f"The {ship.name} has no Jump Drive.")
-	if not any(s.exhausted for s in drives):
-		raise GameError("The Jump Drive hasn't been activated this turn.")
+	_not_here(ship, ship.next_coordinates)
+	if ship.sabotage_coordinates == ship.coordinates:
+		ship.sabotage_coordinates = ""  # it's already there
+	if not force:
+		drives = [s for s in ship.stations.values() if s.name == JUMP_DRIVE]
+		if not drives:
+			raise GameError(f"The {ship.name} has no Jump Drive.")
+		if not any(s.exhausted for s in drives):
+			raise GameError("The Jump Drive hasn't been activated this turn.")
 	if ship.isolated:
 		raise GameError(f"{sentence(isolation(ship.name))} Until then it can't jump.")
 	if ship.jumping:
 		raise GameError(f"The {ship.name} is already jumping.")
 	destination = _destination(ship)
 	distance, fuel = _fuel_needed(galaxy, ship, destination)
-	if ship.resources.fuel < fuel:
+	if ship.resources.fuel < fuel and not force:
 		raise JumpRefused(
 			f"Not enough fuel: the jump needs {fuel}, the {ship.name} has {ship.resources.fuel}. "
 			+ EMERGENCY_JUMP,
@@ -114,9 +123,10 @@ def start_jump(galaxy: Galaxy, ship: Ship) -> tuple[Jump, list[Notice]]:
 		)
 
 	ship.jumping = True
-	jump = Jump(ship.id)
+	jump = Jump(ship.id, forced=force)
 	galaxy.jumps[ship.id] = jump
-	alert = f"The {ship.name} is preparing to jump to {ship.next_coordinates} ({distance}, {fuel} fuel)"
+	cost = "forced by control, no fuel used" if force else f"{fuel} fuel"
+	alert = f"The {ship.name} is preparing to jump to {ship.next_coordinates} ({distance}, {cost})"
 	if ship.sabotage_coordinates:
 		alert += f", subbed to **{ship.sabotage_coordinates}**"
 	damaged = [n for n in (JUMP_DRIVE, FUEL_STORAGE) if _damaged(ship, n)]
@@ -129,6 +139,12 @@ def start_jump(galaxy: Galaxy, ship: Ship) -> tuple[Jump, list[Notice]]:
 			ship.id,
 		),
 		Notice(CONTROL, alert + "."),
+		*combat_notice(
+			galaxy,
+			ship.coordinates,
+			f"The {ship.name} is preparing to jump away: it leaves in {JUMP_SECONDS} "
+			"seconds.",
+		),
 	]
 
 
@@ -145,6 +161,9 @@ def abort_jump(galaxy: Galaxy, ship: Ship) -> list[Notice]:
 	return [
 		Notice(BRIDGE, "The jump has been aborted.", ship.id),
 		Notice(CONTROL, f"The {ship.name}'s jump was aborted."),
+		*combat_notice(
+			galaxy, ship.coordinates, f"The {ship.name}'s jump was aborted."
+		),
 	]
 
 
@@ -223,6 +242,12 @@ def move_ship(galaxy: Galaxy, ship: Ship, destination: str, reason: str) -> Ship
 		)
 	galaxy.get_or_create_coordinates(destination)
 	ship.coordinates = destination
+	moved.notices += combat_notice(
+		galaxy, origin, f"The {ship.name} has jumped away.", ping=True
+	)
+	moved.notices += combat_notice(
+		galaxy, destination, f"The {ship.name} has arrived.", ping=True
+	)
 	for other in galaxy.ships_at(origin):
 		for target in (HANGAR, BRIDGE):
 			moved.notices.append(
@@ -247,6 +272,8 @@ def complete_jump(galaxy: Galaxy, jump: Jump) -> ShipMoved | None:
 	ship.jumping = False
 	destination = _destination(ship)
 	_, fuel = _fuel_needed(galaxy, ship, destination)
+	if jump.forced:
+		fuel = 0
 	if ship.resources.fuel < fuel:
 		return ShipMoved(
 			[
@@ -260,6 +287,9 @@ def complete_jump(galaxy: Galaxy, jump: Jump) -> ShipMoved | None:
 					f"The {ship.name}'s jump failed: not enough fuel ({ship.resources.fuel} of {fuel}).",
 					claim=True,
 					links=((BRIDGE, ship.id),),
+				),
+				*combat_notice(
+					galaxy, ship.coordinates, f"The {ship.name}'s jump failed."
 				),
 			]
 		)
@@ -287,6 +317,19 @@ def teleport_ship(galaxy: Galaxy, ship: Ship, coordinates: str) -> ShipMoved:
 		moved.notices.append(
 			Notice(BRIDGE, "The jump countdown was cancelled by control.", ship.id)
 		)
+	# It can't jump to where it already is.
+	if ship.next_coordinates == coordinates:
+		ship.next_coordinates = ""
+		moved.notices.append(
+			Notice(
+				BRIDGE,
+				f"The {ship.name} is now at {coordinates}, so its jump coordinates were "
+				"cleared.",
+				ship.id,
+			)
+		)
+	if ship.sabotage_coordinates == coordinates:
+		ship.sabotage_coordinates = ""
 	moved.notices.append(
 		Notice(HANGAR, f"The {ship.name} is now at **{coordinates}**.", ship.id)
 	)
@@ -322,6 +365,9 @@ def isolate(galaxy: Galaxy, ship: Ship) -> list[Notice]:
 	if _stop_jump(galaxy, ship):
 		notices.append(
 			Notice(BRIDGE, f"The jump was cancelled: {isolation(ship.name)}", ship.id)
+		)
+		notices += combat_notice(
+			galaxy, ship.coordinates, f"The {ship.name}'s jump was cancelled."
 		)
 	return notices
 

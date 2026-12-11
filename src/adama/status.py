@@ -7,6 +7,7 @@ from adama.models.resources import ResourcesContainer
 from adama.models.ship import Ship
 from adama.models.shuttle import Shuttle
 from adama.models.station import Station
+from adama.rules.stations import SICKBAY
 
 
 def mention(player: Player) -> str:
@@ -41,11 +42,14 @@ def format_station(station: Station, start_mark: str = "") -> str:
 	line = f"`{station.id}` **{station.name}**"
 	if flags:
 		line += f" [{', '.join(flags)}]"
+	if station.patients:
+		line += "\n  treating " + ", ".join(f"`{u}`" for u in station.patients)
 	if station.usable:
 		cost = ", ".join(
 			part
 			for part in (
 				_crew(station.input.crew_keyword, station.input.crew_amount),
+				"1 damaged unit" if station.name == SICKBAY else "",
 				", ".join(f"{a} {r}" for r, a in station.input.nonzero().items()),
 			)
 			if part

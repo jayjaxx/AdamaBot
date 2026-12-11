@@ -5,7 +5,16 @@ from adama.models.galaxy import Galaxy, Launch
 from adama.models.player import Player
 from adama.models.ship import Ship
 from adama.models.shuttle import Shuttle
-from adama.rules import BRIDGE, HANGAR, PDA, GameError, Notice, isolation, sentence
+from adama.rules import (
+	BRIDGE,
+	COMBAT,
+	HANGAR,
+	PDA,
+	GameError,
+	Notice,
+	isolation,
+	sentence,
+)
 from adama.rules.players import mention
 from adama.rules.resources import docked_shuttle
 
@@ -301,6 +310,16 @@ def destroy_shuttle(galaxy: Galaxy, name: str) -> tuple[Shuttle, list[Notice]]:
 	return shuttle, notices
 
 
+def combat_notice(
+	galaxy: Galaxy, coordinates: str, text: str, *, ping: bool = False
+) -> list[Notice]:
+	"""A message for the combat channel at these coordinates, if they're in lockdown."""
+	coords = galaxy.coordinates.get(coordinates)
+	if coords is None or not coords.locked_down:
+		return []
+	return [Notice(COMBAT, text, coordinates, ping=ping)]
+
+
 def drop_stale_countdowns(galaxy: Galaxy) -> list[Notice]:
 	"""Launches and jumps whose countdown was lost in a restart are cancelled."""
 	notices: list[Notice] = []
@@ -323,5 +342,8 @@ def drop_stale_countdowns(galaxy: Galaxy) -> list[Notice]:
 					"The jump countdown was cancelled because ADAMA restarted. Run /jump again.",
 					ship.id,
 				)
+			)
+			notices += combat_notice(
+				galaxy, ship.coordinates, f"The {ship.name}'s jump was cancelled."
 			)
 	return notices

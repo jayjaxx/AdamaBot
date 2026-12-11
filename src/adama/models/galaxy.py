@@ -60,6 +60,8 @@ class Jump:
 	"""A jump counting down. Not saved: a restart cancels it."""
 
 	ship_id: str
+	# Control forced it: no fuel is needed or used.
+	forced: bool = False
 
 
 @dataclass
