@@ -340,13 +340,7 @@ class GeneralCommands(commands.Cog):
 		text = self.command_list(which, held)
 		# The full list is several messages: answer Discord before sending them.
 		await defer(interaction, ephemeral=True)
-		pda = guild.get_channel(galaxy.discord.pdas.get(interaction.user.id, 0))
-		if isinstance(pda, discord.TextChannel):
-			await ops.send_long(pda, text)
-			await reply(
-				interaction, f"Sent the command list to {pda.mention}.", ephemeral=True
-			)
-			return
+		# Always a DM, even for players with a PDA.
 		try:
 			await ops.send_long(interaction.user, text)
 		except discord.Forbidden:
