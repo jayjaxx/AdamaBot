@@ -343,7 +343,7 @@ class GeneralCommands(commands.Cog):
 		# Always a DM, even for players with a PDA.
 		try:
 			await ops.send_long(interaction.user, text)
-		except discord.Forbidden:
+		except discord.HTTPException:  # DMs closed, or too many opened at once
 			await reply(interaction, text, ephemeral=True)
 			return
 		await reply(interaction, "Sent you the command list in a DM.", ephemeral=True)

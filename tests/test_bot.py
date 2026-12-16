@@ -82,6 +82,7 @@ GM_COMMANDS = {
 	"teleportplayer",
 	"watch",
 	"unwatch",
+	"updatepermissions",
 	"startinitialization",
 	"loadship",
 	"unloadship",

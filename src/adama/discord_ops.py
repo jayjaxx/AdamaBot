@@ -6,6 +6,7 @@ The bot needs the Administrator permission.
 
 import asyncio
 from collections.abc import Coroutine
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 import logging
@@ -823,11 +824,11 @@ async def reset_server(
 	galaxy.discord.pda_categories.clear()
 
 	for coords in galaxy.coordinates.values():
-		for field in ("combat_text_channel_id", "combat_voice_channel_id"):
-			combat = guild.get_channel(getattr(coords, field) or 0)
+		for kind in ("combat_text_channel_id", "combat_voice_channel_id"):
+			combat = guild.get_channel(getattr(coords, kind) or 0)
 			if combat is not None:
 				await _remove(combat, archive, "ADAMA: new game")
-			setattr(coords, field, None)
+			setattr(coords, kind, None)
 
 	await delete_start_message(guild, galaxy)
 	for spec in ch.CHANNELS:
@@ -1066,7 +1067,11 @@ LOBBY_ACCESS = {
 	ch.VC_PREGAME: discord.PermissionOverwrite(view_channel=True, connect=True),
 }
 PDA_ACCESS = discord.PermissionOverwrite(
-	view_channel=True, send_messages=True, read_message_history=True, attach_files=True
+	view_channel=True,
+	send_messages=True,
+	read_message_history=True,
+	attach_files=True,
+	pin_messages=True,
 )
 
 
@@ -1652,7 +1657,7 @@ def for_control(
 
 
 PDA_WATCH = discord.PermissionOverwrite(
-	view_channel=True, send_messages=True, read_message_history=True
+	view_channel=True, send_messages=True, read_message_history=True, pin_messages=True
 )
 
 
@@ -1789,16 +1794,7 @@ async def restore_player(
 		await sync_player(guild, galaxy, player)
 		return
 	await sync_crew_roles(guild, galaxy, player)
-	offices = [
-		name
-		for name, held in (
-			(roles.PRESIDENT, player.president),
-			(roles.COUNCILLOR, player.councillor),
-			(roles.FIRST_RESPONDER, player.first_responder),
-			(roles.PRESS, player.press),
-		)
-		if held
-	]
+	offices = [name for name, held in office_roles(player, roles).items() if held]
 	await give_roles(guild, player, offices)
 	await sync_player(guild, galaxy, player)
 
@@ -1842,6 +1838,243 @@ async def sync_players(
 ) -> None:
 	"""sync_player for several players at once."""
 	await asyncio.gather(*(sync_player(guild, galaxy, p) for p in players))
+
+
+def wanted_overwrites(
+	guild: discord.Guild, galaxy: Galaxy, member: discord.Member
+) -> dict[int, discord.PermissionOverwrite]:
+	"""Channel ID -> the member's own permissions, for every channel where the bot gives
+	them person by person: game channels, the pregame lobby and their own PDA. Empty
+	permissions mean they should have none. Other people's PDAs: see audit_permissions."""
+	empty = discord.PermissionOverwrite()
+	player = galaxy.player_by_user(member.id)
+	access = player_access(galaxy, player) if player is not None else {}
+	wanted = {}
+	for channel_id in managed_channels(galaxy):
+		channel = guild.get_channel(channel_id)
+		if channel is not None:
+			wanted[channel_id] = _to_overwrite(channel, access.get(channel_id))
+	in_lobby = member.id in galaxy.discord.admitted
+	for key, overwrite in LOBBY_ACCESS.items():
+		if key in galaxy.discord.channels:
+			wanted[galaxy.discord.channels[key]] = overwrite if in_lobby else empty
+	own = galaxy.discord.pdas.get(member.id)
+	if own is not None:
+		wanted[own] = PDA_ACCESS if player is not None or in_lobby else empty
+	return wanted
+
+
+@dataclass
+class WrongPermission:
+	channel: GuildChannel
+	member: discord.Member
+	want: discord.PermissionOverwrite
+
+
+async def audit_permissions(
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	members: list[discord.Member],
+	roles: RolesConfig,
+) -> list[WrongPermission]:
+	"""Every channel where one of these members' own permissions aren't what they should
+	be, read from Discord itself rather than the bot's cache."""
+	channels = {c.id: c for c in await guild.fetch_channels()}
+	pdas = set(galaxy.discord.pdas.values())
+	wrong = []
+	for member in members:
+		wanted = wanted_overwrites(guild, galaxy, member)
+		# In anyone else's PDA: watching if they're a controller, nothing if not.
+		for pda_id in pdas - wanted.keys():
+			pda = channels.get(pda_id)
+			if pda is not None and not pda.overwrites_for(member).is_empty():
+				watching = is_gm(member, roles)
+				wanted[pda_id] = (
+					PDA_WATCH if watching else discord.PermissionOverwrite()
+				)
+		for channel_id, want in wanted.items():
+			channel = channels.get(channel_id)
+			if channel is not None and channel.overwrites_for(member) != want:
+				wrong.append(WrongPermission(channel, member, want))
+	return wrong
+
+
+@dataclass
+class PermissionsUpdate:
+	"""What /updatepermissions did: (member, what) for each change, and for each thing
+	Discord refused."""
+
+	changed: list[tuple[discord.Member, str]] = field(default_factory=list)
+	failed: list[tuple[discord.Member, str]] = field(default_factory=list)
+
+
+def office_roles(player: Player, roles: RolesConfig) -> dict[str, bool]:
+	"""Each office role's name, and whether the player should have it."""
+	offices = {
+		roles.PRESIDENT: player.president,
+		roles.COUNCILLOR: player.councillor,
+		roles.FIRST_RESPONDER: player.first_responder,
+		roles.PRESS: player.press,
+	}
+	return {name: held and not player.dead for name, held in offices.items()}
+
+
+async def _correct_roles(
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	player: Player,
+	member: discord.Member,
+	roles: RolesConfig,
+	result: PermissionsUpdate,
+) -> None:
+	"""Gives the player exactly the crew and office roles the game says they have."""
+	wanted: list[tuple[discord.Role | None, bool]] = [
+		(
+			guild.get_role(created.get(ch.SHIP_ROLE, 0)),
+			ship_id in player.crew_affiliations and not player.dead,
+		)
+		for ship_id, created in galaxy.discord.ship_channels.items()
+	]
+	wanted += [
+		(discord.utils.get(guild.roles, name=name), held)
+		for name, held in office_roles(player, roles).items()
+	]
+	for role, held in wanted:
+		if role is None or held == (role in member.roles):
+			continue
+		try:
+			if held:
+				await member.add_roles(role, reason="ADAMA: /updatepermissions")
+			else:
+				await member.remove_roles(role, reason="ADAMA: /updatepermissions")
+		except discord.HTTPException:
+			logger.warning("Couldn't correct %s's %s role", member, role.name)
+			verb = "give" if held else "remove"
+			result.failed.append((member, f"couldn't {verb} the {role.name} role"))
+		else:
+			verb = "given" if held else "lost"
+			result.changed.append((member, f"{verb} the {role.name} role"))
+
+
+async def _clear_lost_voice(
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	members: list[discord.Member],
+	result: PermissionsUpdate,
+) -> None:
+	"""Disconnects anyone still in a game or lobby voice channel they can't join: Discord
+	leaves people connected when their permissions change."""
+	checked = managed_channels(galaxy) | {
+		galaxy.discord.channels[key]
+		for key in LOBBY_ACCESS
+		if key in galaxy.discord.channels
+	}
+	inside = [
+		m
+		for m in members
+		if m.voice and m.voice.channel and m.voice.channel.id in checked
+	]
+	if not inside:
+		return
+	try:
+		channels = {c.id: c for c in await guild.fetch_channels()}
+	except discord.HTTPException:
+		logger.warning("Couldn't check who should leave voice in %s", guild.name)
+		result.failed += [(m, "couldn't check their voice channel") for m in inside]
+		return
+
+	async def check(member: discord.Member) -> None:
+		try:
+			# Asked afresh: they may only just have been moved (e.g. into the brig).
+			now = (await member.fetch_voice()).channel
+			channel = channels.get(now.id) if now and now.id in checked else None
+			if channel is None:
+				return
+			allowed = channel.permissions_for(member)
+			if allowed.view_channel and allowed.connect:
+				return
+			await member.move_to(None)
+		except discord.NotFound:
+			return  # they've left voice
+		except discord.HTTPException:
+			logger.warning("Couldn't take %s out of voice", member)
+			result.failed.append((member, "couldn't check their voice channel"))
+		else:
+			result.changed.append((member, f"disconnected from {channel.name}"))
+
+	await asyncio.gather(*(check(m) for m in inside))
+
+
+async def update_permissions(
+	guild: discord.Guild,
+	galaxy: Galaxy,
+	members: list[discord.Member],
+	roles: RolesConfig,
+) -> PermissionsUpdate:
+	"""/updatepermissions: corrects these members' channel permissions (and, once the game
+	has started, players' crew and office roles), then disconnects anyone left in a voice
+	channel they've lost. One refusal from Discord doesn't stop the rest."""
+	try:
+		wrong = await audit_permissions(guild, galaxy, members, roles)
+	except discord.HTTPException as error:
+		raise UserError(
+			"Discord wouldn't list the channels, so nothing was changed. Try again."
+		) from error
+	result = PermissionsUpdate()
+	players = [
+		(m, p) for m in members if (p := galaxy.player_by_user(m.id)) is not None
+	]
+	if galaxy.started:
+		await asyncio.gather(
+			*(_correct_roles(guild, galaxy, p, m, roles, result) for m, p in players)
+		)
+
+	async def sync(member: discord.Member, player: Player) -> bool:
+		try:
+			await sync_player(guild, galaxy, player)
+		except discord.HTTPException:
+			logger.warning("Couldn't sync %s", member)
+			return False
+		return True
+
+	# Players first, the usual way: it also moves them out of voice channels they've lost.
+	synced = await asyncio.gather(*(sync(m, p) for m, p in players))
+
+	refused: set[tuple[int, int]] = set()
+
+	async def fix(item: WrongPermission) -> None:
+		want = item.want
+		if want == PDA_WATCH and not is_gm(item.member, roles):
+			want = discord.PermissionOverwrite()  # /ungm was run in the meantime
+		try:
+			await item.channel.set_permissions(
+				item.member, overwrite=None if want.is_empty() else want
+			)
+		except discord.HTTPException:
+			logger.warning(
+				"Couldn't fix %s's access to #%s", item.member, item.channel.name
+			)
+			refused.add((item.member.id, item.channel.id))
+			result.failed.append((item.member, f"couldn't change #{item.channel.name}"))
+
+	if wrong:
+		# Whatever that left: non-players, lobby channels, other people's PDAs, and
+		# anything the bot's cache had wrong.
+		try:
+			left = await audit_permissions(guild, galaxy, members, roles)
+		except discord.HTTPException:
+			left = wrong  # setting some of them twice does no harm
+		await asyncio.gather(*(fix(item) for item in left))
+	for item in wrong:
+		if (item.member.id, item.channel.id) not in refused:
+			verb = "removed from" if item.want.is_empty() else "corrected in"
+			result.changed.append((item.member, f"{verb} #{item.channel.name}"))
+
+	for (member, player), done in zip(players, synced):
+		if not done and not await sync(member, player):
+			result.failed.append((member, "couldn't be fully updated"))
+	await _clear_lost_voice(guild, galaxy, members, result)
+	return result
 
 
 JOIN_EMOJI = "✅"

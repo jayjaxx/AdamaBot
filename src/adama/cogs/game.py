@@ -500,7 +500,9 @@ class GameCommands(commands.Cog):
 			raise UserError(f"{user.mention} isn't a controller.")
 		await user.remove_roles(control, reason=f"/ungm by {interaction.user}")
 		await defer(interaction, ephemeral=True)
-		await ops.stop_watching(guild, self.galaxy(interaction), user)
+		# Not while /updatepermissions is working from who is watching now.
+		async with self.galaxies.lock(guild.id):
+			await ops.stop_watching(guild, self.galaxy(interaction), user)
 		await reply(
 			interaction, f"{user.mention} is no longer a controller.", ephemeral=True
 		)

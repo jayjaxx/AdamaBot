@@ -1124,6 +1124,10 @@ def test_watch_takes_a_ship(monkeypatch):
 
 		run(None, "Aegis", True)
 		assert pdas[1].overwrites == {gm: ops.PDA_WATCH} and pdas[2].overwrites == {}
+		# Watching again updates permissions given by an older version.
+		pdas[1].overwrites = {gm: discord.PermissionOverwrite(view_channel=True)}
+		run(None, "Aegis", True)
+		assert pdas[1].overwrites == {gm: ops.PDA_WATCH}
 		run(None, "Aegis", False)
 		assert pdas[1].overwrites == {}
 		run(None, None, True)
@@ -1143,6 +1147,204 @@ def test_watch_takes_a_ship(monkeypatch):
 		asyncio.run(ops.stop_watching(guild, g, gm))
 		assert pdas[1].overwrites == pdas[2].overwrites == {}
 		assert pdas[9].overwrites == {gm: ops.PDA_ACCESS}
+
+
+def test_updatepermissions_corrects_everyone(monkeypatch):
+	from adama.cogs.players import permissions_report
+	from adama.config import RolesConfig
+
+	guild, g = _Guild(), Galaxy(1, state="in progress")
+	roles = RolesConfig()
+	ship = Ship(id="0100", name="Aegis", coordinates="12903")
+	g.ships["0100"] = ship
+	names = {1: "Player", 2: "Waiting", 3: "Outsider", 4: "Controller", 5: "Left"}
+	people = {id: _watcher(id) for id in names}
+	monkeypatch.setattr(discord.Member, "display_name", property(lambda m: names[m.id]))
+	monkeypatch.setattr(discord.Member, "voice", None)
+	monkeypatch.setattr(ops, "is_gm", lambda member, roles: member.id == 4)
+	guild.get_member = people.get
+	guild.name, guild.roles = "server", []
+	g.players["0001"] = Player(
+		id="0001", discord_user_id=1, location="0100", pda_channel_id=51
+	)
+	g.discord.admitted = [2]
+	hangar, bridge, lobby = (
+		_watchable(id, name)
+		for id, name in ((20, "hangar"), (21, "bridge"), (22, "pregame-chat"))
+	)
+	pdas = [_watchable(50 + id, f"pda-{id}") for id in (1, 2, 5)]
+	g.discord.ship_channels["0100"] = {ch.SHIP_HANGAR: 20, ch.SHIP_BRIDGE: 21}
+	g.discord.channels[ch.PREGAME_CHAT] = 22
+	g.discord.pdas = {1: 51, 2: 52, 5: 55}
+	guild.made = {c.id: c for c in (hangar, bridge, lobby, *pdas)}
+
+	async def fetch_channels():
+		return list(guild.made.values())
+
+	guild.fetch_channels = fetch_channels
+	stray = discord.PermissionOverwrite(view_channel=True)
+	bridge.overwrites = {people[1]: stray, people[3]: stray}  # neither is crew
+	lobby.overwrites = {people[1]: stray}
+	pdas[0].overwrites = {people[3]: ops.PDA_WATCH, people[4]: stray}
+	pdas[2].overwrites = {people[5]: ops.PDA_ACCESS}  # no longer in the lobby
+
+	def run(*ids):
+		members = [people[id] for id in ids]
+		return asyncio.run(ops.update_permissions(guild, g, members, roles))
+
+	# One person: nobody else is touched.
+	result = run(1)
+	assert not result.failed and {what.split("#")[1] for _, what in result.changed} == {
+		"hangar",
+		"bridge",
+		"pregame-chat",
+		"pda-1",
+	}
+	assert hangar.overwrites[people[1]].send_messages
+	assert pdas[0].overwrites[people[1]] == ops.PDA_ACCESS
+	assert bridge.overwrites == {people[3]: stray} and lobby.overwrites == {}
+
+	result = run(*names)
+	assert not result.failed and bridge.overwrites == {}
+	assert set(lobby.overwrites) == {people[2]}
+	assert pdas[0].overwrites == {people[1]: ops.PDA_ACCESS, people[4]: ops.PDA_WATCH}
+	assert pdas[1].overwrites == {people[2]: ops.PDA_ACCESS}  # nobody starts watching
+	assert pdas[2].overwrites == {}
+	report = permissions_report(result)
+	assert "- **@Outsider**: removed from #bridge, removed from #pda-1" in report
+	assert "- **@Controller**: corrected in #pda-1" in report
+	assert "already" in permissions_report(run(*names))
+
+	# A refusal is reported, and doesn't stop the rest.
+	async def refuse(target, *, overwrite):
+		raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
+
+	bridge.overwrites, bridge.set_permissions = {people[3]: stray}, refuse
+	lobby.overwrites = {}
+	result = run(*names)
+	assert result.failed == [(people[3], "couldn't change #bridge")]
+	assert people[2] in lobby.overwrites
+	assert "refused 1" in permissions_report(result)
+
+	# The channel list failing: nothing is done the first time, but once changes have
+	# been made they're finished from the first list.
+	answers = iter([True, False])
+
+	async def flaky():
+		if next(answers):
+			return list(guild.made.values())
+		raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
+
+	guild.fetch_channels = flaky
+	lobby.overwrites = {}
+	run(*names)
+	assert people[2] in lobby.overwrites
+	answers = iter([False])
+	with pytest.raises(UserError, match="nothing was changed"):
+		run(*names)
+
+
+def test_updatepermissions_corrects_roles_and_empties_lost_voice(monkeypatch):
+	from adama.config import RolesConfig
+
+	guild, g = _Guild(), Galaxy(1, state="in progress")
+	guild.name, roles = "server", RolesConfig()
+	crew, press = (
+		SimpleNamespace(id=id, name=name)
+		for id, name in ((3, "Aegis Crew"), (4, roles.PRESS))
+	)
+	guild.roles = [crew, press]
+	g.ships["0100"] = Ship(id="0100", name="Aegis", coordinates="12903")
+	g.discord.ship_channels["0100"] = {ch.SHIP_ROLE: 3, ch.SHIP_VC_BRIDGE: 30}
+	voice = _watchable(30, "Bridge")
+	guild.made = {30: voice}
+
+	class Person:
+		bot = False
+
+		def __init__(self, id, roles, inside):
+			self.id, self.roles, self.inside = id, roles, inside
+			self.display_name = f"P{id}"
+			self.voice = SimpleNamespace(channel=voice) if inside else None
+
+		async def add_roles(self, role, reason):
+			self.roles.append(role)
+
+		async def remove_roles(self, role, reason):
+			self.roles.remove(role)
+
+		async def fetch_voice(self):
+			return SimpleNamespace(channel=self.inside)
+
+		async def move_to(self, channel):
+			self.inside = channel
+
+	# 1 is Aegis crew but has the Press role instead; 2 and 3 aren't players, and only 3
+	# (a controller, by role) may be in the Bridge VC.
+	player, outsider, control = (
+		Person(1, [press], None),
+		Person(2, [press], voice),
+		Person(3, [], voice),
+	)
+	people = {p.id: p for p in (player, outsider, control)}
+	guild.get_member = people.get
+	g.players["0001"] = Player(id="0001", discord_user_id=1, crew_affiliations=["0100"])
+	voice.overwrites = {outsider: discord.PermissionOverwrite(connect=True)}
+	voice.permissions_for = lambda m: SimpleNamespace(
+		view_channel=True, connect=m is control or m in voice.overwrites
+	)
+	monkeypatch.setattr(ops, "is_gm", lambda member, roles: member is control)
+
+	async def fetch_channels():
+		return list(guild.made.values())
+
+	guild.fetch_channels = fetch_channels
+	result = asyncio.run(ops.update_permissions(guild, g, list(people.values()), roles))
+	assert player.roles == [crew] and outsider.roles == [press]  # not a player
+	assert outsider.inside is None and control.inside is voice
+	assert not result.failed
+	assert [what for m, what in result.changed if m is player] == [
+		"given the Aegis Crew role",
+		"lost the Press role",
+	]
+	assert (outsider, "disconnected from Bridge") in result.changed
+
+	# A player whose update keeps failing is reported, not passed over.
+	async def broken(guild, galaxy, player, **kwargs):
+		raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
+
+	monkeypatch.setattr(ops, "sync_player", broken)
+	result = asyncio.run(ops.update_permissions(guild, g, [player], roles))
+	assert result.failed == [(player, "couldn't be fully updated")]
+
+
+def test_help_falls_back_when_the_dm_fails(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("GeneralCommands")
+	replies = []
+
+	async def nothing(*args, **kwargs):
+		return None
+
+	async def reply(interaction, text, **kwargs):
+		replies.append(text)
+
+	async def fail(*args, **kwargs):
+		raise discord.HTTPException(
+			SimpleNamespace(status=400, reason="no"), "too fast"
+		)
+
+	used = type(cog).help.callback.__globals__
+	monkeypatch.setitem(used, "defer", nothing)
+	monkeypatch.setitem(used, "reply", reply)
+	monkeypatch.setattr(used["ops"], "send_long", fail)
+	monkeypatch.setattr(cog, "galaxy", lambda interaction: Galaxy(1))
+	interaction = SimpleNamespace(guild=object(), user=SimpleNamespace(id=1, roles=[]))
+	asyncio.run(cog.help.callback(cog, interaction))
+	assert "/travel" in replies[0]
 
 
 def test_nobody_can_ping_everyone_with_their_name():

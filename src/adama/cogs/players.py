@@ -16,8 +16,9 @@ from adama.cogs._shared import (
 	ship_for_channel,
 	ship_named,
 )
-from adama.models.galaxy import Galaxy
+from adama.models.galaxy import STATE_IN_PROGRESS, STATE_INITIALIZING, Galaxy
 from adama.models.player import LOCATION_COMBAT, Player
+from adama.names import plain_name
 from adama.perms import UserError, control_only, is_gm
 from adama.rules import players as rules
 from adama.rules.players import combat_coordinates, current_ship
@@ -43,6 +44,26 @@ def in_departure_channel(
 		created.get(ch.SHIP_HANGAR),
 		created.get(ch.SHIP_BRIDGE),
 	)
+
+
+def permissions_report(result: ops.PermissionsUpdate) -> str:
+	"""What /updatepermissions did, a line per person."""
+
+	def lines(items: list[tuple[discord.Member, str]]) -> str:
+		people: dict[int, tuple[str, list[str]]] = {}
+		for member, what in items:
+			people.setdefault(member.id, (plain_name(member), []))[1].append(what)
+		return "\n".join(f"- {name}: {', '.join(all)}" for name, all in people.values())
+
+	parts = []
+	if result.changed:
+		parts.append(f"Made {len(result.changed)} change(s):\n{lines(result.changed)}")
+	if result.failed:
+		parts.append(
+			f"Discord refused {len(result.failed)} (run this again):\n"
+			+ lines(result.failed)
+		)
+	return "\n".join(parts) or "Everyone checked already had the right permissions."
 
 
 class PlayerCommands(commands.Cog):
@@ -323,44 +344,48 @@ class PlayerCommands(commands.Cog):
 		guild = interaction.guild
 		gm = interaction.user
 		assert guild is not None and isinstance(gm, discord.Member)
-		galaxy = self.galaxies.get(guild.id)
-		if member is not None and ship_name is not None:
-			raise UserError("Give a player or a ship, not both.")
-		# A controller's own PDA isn't watched: /unwatch would lock them out of it.
-		if member is not None and member.id == gm.id:
-			raise UserError("That's your own PDA: you can only watch other people's.")
-		if ship_name is not None:
-			ship = ship_named(galaxy, ship_name)
-			crew = ops.crew_user_ids(guild, galaxy, ship) - {gm.id}
-			pdas = {u: c for u, c in galaxy.discord.pdas.items() if u in crew}
-			if not pdas:
+		# Not while /updatepermissions is working from who is watching now.
+		async with self.galaxies.lock(guild.id):
+			galaxy = self.galaxies.get(guild.id)
+			if member is not None and ship_name is not None:
+				raise UserError("Give a player or a ship, not both.")
+			# A controller's own PDA isn't watched: /unwatch would lock them out of it.
+			if member is not None and member.id == gm.id:
 				raise UserError(
-					f"Nobody in the {ship.name}'s crew has a PDA you can watch."
+					"That's your own PDA: you can only watch other people's."
 				)
-		elif member is not None:
-			if member.id not in galaxy.discord.pdas:
-				raise UserError(f"{member.mention} has no PDA.")
-			pdas = {member.id: galaxy.discord.pdas[member.id]}
-		else:
-			pdas = {u: c for u, c in galaxy.discord.pdas.items() if u != gm.id}
-
-		await defer(interaction, ephemeral=True)
-		changed = []
-		edits = []
-		for channel_id in pdas.values():
-			channel = guild.get_channel(channel_id)
-			if channel is None:
-				continue
-			watching = not channel.overwrites_for(gm).is_empty()
-			if watch != watching:
-				edits.append(
-					channel.set_permissions(
-						gm, overwrite=ops.PDA_WATCH if watch else None
+			if ship_name is not None:
+				ship = ship_named(galaxy, ship_name)
+				crew = ops.crew_user_ids(guild, galaxy, ship) - {gm.id}
+				pdas = {u: c for u, c in galaxy.discord.pdas.items() if u in crew}
+				if not pdas:
+					raise UserError(
+						f"Nobody in the {ship.name}'s crew has a PDA you can watch."
 					)
-				)
-				changed.append(channel.mention)
-		# Every PDA has its own rate limit, so they're all changed at once.
-		await asyncio.gather(*edits)
+			elif member is not None:
+				if member.id not in galaxy.discord.pdas:
+					raise UserError(f"{member.mention} has no PDA.")
+				pdas = {member.id: galaxy.discord.pdas[member.id]}
+			else:
+				pdas = {u: c for u, c in galaxy.discord.pdas.items() if u != gm.id}
+
+			await defer(interaction, ephemeral=True)
+			changed = []
+			edits = []
+			for channel_id in pdas.values():
+				channel = guild.get_channel(channel_id)
+				if channel is None:
+					continue
+				wanted = ops.PDA_WATCH if watch else discord.PermissionOverwrite()
+				if channel.overwrites_for(gm) != wanted:
+					edits.append(
+						channel.set_permissions(
+							gm, overwrite=ops.PDA_WATCH if watch else None
+						)
+					)
+					changed.append(channel.mention)
+			# Every PDA has its own rate limit, so they're all changed at once.
+			await asyncio.gather(*edits)
 		if member is not None and not changed:
 			raise UserError(
 				f"You are {'already' if watch else 'not'} watching {member.mention}'s PDA."
@@ -371,6 +396,31 @@ class PlayerCommands(commands.Cog):
 			f"{verb} {len(changed)} PDA(s): {', '.join(changed) or 'none'}.",
 			ephemeral=True,
 		)
+
+	@app_commands.command(
+		name="updatepermissions",
+		description="Check and correct a person's channel permissions and roles, or everyone's",
+		extras=GM,
+	)
+	@app_commands.describe(player="Leave out to check everyone on the server")
+	@control_only()
+	async def updatepermissions(
+		self, interaction: discord.Interaction, player: discord.Member | None = None
+	):
+		guild = interaction.guild
+		assert guild is not None
+		async with self.galaxies.lock(guild.id):
+			galaxy = self.galaxies.get(guild.id)
+			if galaxy.state not in (STATE_INITIALIZING, STATE_IN_PROGRESS):
+				raise UserError("No game is in progress.")
+			await defer(interaction, ephemeral=True)
+			members = (
+				[player]
+				if player is not None
+				else [m for m in guild.members if not m.bot]
+			)
+			result = await ops.update_permissions(guild, galaxy, members, self.roles)
+		await reply(interaction, permissions_report(result), ephemeral=True)
 
 
 async def setup(bot: AdamaBot):
