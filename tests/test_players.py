@@ -1178,10 +1178,10 @@ def test_updatepermissions_corrects_everyone(monkeypatch):
 	g.discord.pdas = {1: 51, 2: 52, 5: 55}
 	guild.made = {c.id: c for c in (hangar, bridge, lobby, *pdas)}
 
-	async def fetch_channels():
-		return list(guild.made.values())
+	async def fetch_channels(guild):
+		return dict(guild.made)
 
-	guild.fetch_channels = fetch_channels
+	monkeypatch.setattr(ops, "fetch_channels", fetch_channels)
 	stray = discord.PermissionOverwrite(view_channel=True)
 	bridge.overwrites = {people[1]: stray, people[3]: stray}  # neither is crew
 	lobby.overwrites = {people[1]: stray}
@@ -1230,18 +1230,49 @@ def test_updatepermissions_corrects_everyone(monkeypatch):
 	# been made they're finished from the first list.
 	answers = iter([True, False])
 
-	async def flaky():
+	async def flaky(guild):
 		if next(answers):
-			return list(guild.made.values())
+			return dict(guild.made)
 		raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
 
-	guild.fetch_channels = flaky
+	monkeypatch.setattr(ops, "fetch_channels", flaky)
 	lobby.overwrites = {}
 	run(*names)
 	assert people[2] in lobby.overwrites
 	answers = iter([False])
 	with pytest.raises(UserError, match="nothing was changed"):
 		run(*names)
+
+
+def test_fetching_channels_skips_kinds_discord_py_does_not_know():
+	def channel(id, type):
+		allow = str(discord.Permissions(view_channel=True).value)
+		return {
+			"id": str(id),
+			"type": type,
+			"name": f"c{id}",
+			"position": 0,
+			"parent_id": None,
+			"bitrate": 64000,
+			"user_limit": 0,
+			"permission_overwrites": [
+				{"id": "9", "type": 1, "allow": allow, "deny": "0"}
+			],
+		}
+
+	class Http:
+		async def get_all_guild_channels(self, guild_id):
+			kinds = enumerate((0, 2, 4, 20, 15), start=1)
+			return [channel(id, type) for id, type in kinds]
+
+	guild = SimpleNamespace(id=1, _state=SimpleNamespace(http=Http()))
+	found = asyncio.run(ops.fetch_channels(guild))
+	assert list(found) == [1, 2, 3]
+	assert isinstance(found[1], discord.TextChannel)
+	assert isinstance(found[2], discord.VoiceChannel)
+	for c in found.values():
+		mine = c.overwrites_for(_watcher(9))
+		assert mine == discord.PermissionOverwrite(view_channel=True)
 
 
 def test_updatepermissions_corrects_roles_and_empties_lost_voice(monkeypatch):
@@ -1295,10 +1326,10 @@ def test_updatepermissions_corrects_roles_and_empties_lost_voice(monkeypatch):
 	)
 	monkeypatch.setattr(ops, "is_gm", lambda member, roles: member is control)
 
-	async def fetch_channels():
-		return list(guild.made.values())
+	async def fetch_channels(guild):
+		return dict(guild.made)
 
-	guild.fetch_channels = fetch_channels
+	monkeypatch.setattr(ops, "fetch_channels", fetch_channels)
 	result = asyncio.run(ops.update_permissions(guild, g, list(people.values()), roles))
 	assert player.roles == [crew] and outsider.roles == [press]  # not a player
 	assert outsider.inside is None and control.inside is voice

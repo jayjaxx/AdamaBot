@@ -1871,6 +1871,29 @@ class WrongPermission:
 	want: discord.PermissionOverwrite
 
 
+# The kinds of channel the bot makes.
+CHANNEL_CLASSES: dict[int, Any] = {
+	discord.ChannelType.text.value: discord.TextChannel,
+	discord.ChannelType.news.value: discord.TextChannel,
+	discord.ChannelType.voice.value: discord.VoiceChannel,
+	discord.ChannelType.stage_voice.value: discord.StageChannel,
+	discord.ChannelType.category.value: discord.CategoryChannel,
+}
+
+
+async def fetch_channels(guild: discord.Guild) -> dict[int, GuildChannel]:
+	"""The server's channels by ID, read from Discord itself rather than the bot's cache.
+	Other kinds are skipped: guild.fetch_channels() fails outright if the server has one
+	discord.py doesn't know (e.g. type 20)."""
+	state = guild._state
+	channels = [
+		CHANNEL_CLASSES[data["type"]](state=state, guild=guild, data=data)
+		for data in await state.http.get_all_guild_channels(guild.id)
+		if data["type"] in CHANNEL_CLASSES
+	]
+	return {channel.id: channel for channel in channels}
+
+
 async def audit_permissions(
 	guild: discord.Guild,
 	galaxy: Galaxy,
@@ -1879,7 +1902,7 @@ async def audit_permissions(
 ) -> list[WrongPermission]:
 	"""Every channel where one of these members' own permissions aren't what they should
 	be, read from Discord itself rather than the bot's cache."""
-	channels = {c.id: c for c in await guild.fetch_channels()}
+	channels = await fetch_channels(guild)
 	pdas = set(galaxy.discord.pdas.values())
 	wrong = []
 	for member in members:
@@ -1977,7 +2000,7 @@ async def _clear_lost_voice(
 	if not inside:
 		return
 	try:
-		channels = {c.id: c for c in await guild.fetch_channels()}
+		channels = await fetch_channels(guild)
 	except discord.HTTPException:
 		logger.warning("Couldn't check who should leave voice in %s", guild.name)
 		result.failed += [(m, "couldn't check their voice channel") for m in inside]
