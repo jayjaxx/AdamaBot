@@ -43,6 +43,15 @@ def ship_for_channel(galaxy: Galaxy, channel_id: int | None) -> tuple[Ship, str]
 	return None
 
 
+def ship_for_pregame(galaxy: Galaxy, channel_id: int | None) -> Ship | None:
+	"""The ship whose pregame channel this is. Of the commands that need a ship's
+	channel, only /status takes this one (see ship_for_channel for the rest)."""
+	for ship_id, created in galaxy.discord.ship_channels.items():
+		if channel_id is not None and created.get(ch.SHIP_PREGAME) == channel_id:
+			return galaxy.ships.get(ship_id)
+	return None
+
+
 # Where a player command works, shown by /help (command extras).
 WHERE_SHIP = {"where": "hangar or bridge"}
 WHERE_BRIDGE = {"where": "bridge, crew only"}

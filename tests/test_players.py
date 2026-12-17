@@ -1142,6 +1142,20 @@ def test_watch_takes_a_ship(monkeypatch):
 		with pytest.raises(UserError, match="your own PDA"):
 			run(gm, None, True)
 
+		# One refusal doesn't stop the rest, and is reported.
+		works = pdas[1].set_permissions
+
+		async def refuse(target, *, overwrite):
+			raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
+
+		pdas[1].set_permissions = refuse
+		run(None, None, True)
+		assert gm in pdas[2].overwrites and gm not in pdas[1].overwrites
+		assert "watching 1 PDA(s): <#52>" in replies[-1]
+		assert "refused 1 (run this again): <#51>" in replies[-1]
+		pdas[1].set_permissions = works
+		run(None, None, False)
+
 		# Someone who stops being a controller keeps only their own PDA.
 		run(None, None, True)
 		asyncio.run(ops.stop_watching(guild, g, gm))
@@ -1228,7 +1242,7 @@ def test_updatepermissions_corrects_everyone(monkeypatch):
 
 	# The channel list failing: nothing is done the first time, but once changes have
 	# been made they're finished from the first list.
-	answers = iter([True, False])
+	answers = iter([True, False, False])
 
 	async def flaky(guild):
 		if next(answers):
@@ -1242,6 +1256,34 @@ def test_updatepermissions_corrects_everyone(monkeypatch):
 	answers = iter([False])
 	with pytest.raises(UserError, match="nothing was changed"):
 		run(*names)
+
+
+def test_updatepermissions_uses_current_roles(monkeypatch):
+	"""The option's member is a snapshot from when the command was sent."""
+	from test_bot import load_cogs, make_bot
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("PlayerCommands")
+	sent, current = SimpleNamespace(id=5), SimpleNamespace(id=5)
+	checked = []
+
+	async def nothing(*args, **kwargs):
+		return None
+
+	async def update(guild, galaxy, members, roles):
+		checked.extend(members)
+		return ops.PermissionsUpdate()
+
+	used = type(cog)._watch.__globals__
+	monkeypatch.setitem(used, "defer", nothing)
+	monkeypatch.setitem(used, "reply", nothing)
+	monkeypatch.setattr(used["ops"], "update_permissions", update)
+	monkeypatch.setattr(cog.galaxies, "get", lambda id: Galaxy(1, state="in progress"))
+	guild = SimpleNamespace(id=1, get_member=lambda id: current)
+	interaction = SimpleNamespace(guild=guild)
+	asyncio.run(cog.updatepermissions.callback(cog, interaction, sent))
+	assert checked == [current] and checked[0] is current
 
 
 def test_fetching_channels_skips_kinds_discord_py_does_not_know():
@@ -1340,6 +1382,31 @@ def test_updatepermissions_corrects_roles_and_empties_lost_voice(monkeypatch):
 	]
 	assert (outsider, "disconnected from Bridge") in result.changed
 
+	# Two roles with an office's name: a holder needs only one, others get neither.
+	press2 = SimpleNamespace(id=5, name=roles.PRESS)
+	guild.roles.append(press2)
+	player.roles = [crew, press2]
+	g.players["0001"].press = True
+	run = lambda: asyncio.run(ops.update_permissions(guild, g, [player], roles))  # noqa: E731
+	assert not run().changed and player.roles == [crew, press2]
+	g.players["0001"].press = False
+	player.roles = [crew, press, press2]
+	run()
+	assert player.roles == [crew]
+
+	# Refused at first, but through by the end: reported as a change, not a refusal.
+	voice.overwrites = {player: discord.PermissionOverwrite(connect=True)}
+	works, tries = voice.set_permissions, iter([False, False, True])
+
+	async def slow(target, *, overwrite):
+		if not next(tries):
+			raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
+		await works(target, overwrite=overwrite)
+
+	voice.set_permissions = slow
+	result = run()
+	assert not result.failed and result.changed == [(player, "removed from #Bridge")]
+
 	# A player whose update keeps failing is reported, not passed over.
 	async def broken(guild, galaxy, player, **kwargs):
 		raise discord.HTTPException(SimpleNamespace(status=500, reason="no"), "no")
@@ -1347,6 +1414,50 @@ def test_updatepermissions_corrects_roles_and_empties_lost_voice(monkeypatch):
 	monkeypatch.setattr(ops, "sync_player", broken)
 	result = asyncio.run(ops.update_permissions(guild, g, [player], roles))
 	assert result.failed == [(player, "couldn't be fully updated")]
+
+
+def test_status_in_a_pregame_channel_shows_the_bridge(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	from adama.status import bridge_status
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("GeneralCommands")
+	replies = []
+
+	async def reply(interaction, text, **kwargs):
+		replies.append((text, kwargs))
+
+	monkeypatch.setitem(type(cog).status.callback.__globals__, "reply", reply)
+	g = Galaxy(1, state="initializing")
+	ship = g.ships["0100"] = Ship(id="0100", name="Aegis", coordinates="12903")
+	g.discord.ship_channels["0100"] = {ch.SHIP_PREGAME: 30, ch.SHIP_BRIDGE: 31}
+	monkeypatch.setattr(cog, "galaxy", lambda interaction: g)
+
+	def run(channel):
+		user = SimpleNamespace(id=1, roles=[])
+		interaction = SimpleNamespace(channel_id=channel, user=user)
+		asyncio.run(cog.status.callback(cog, interaction))
+		return replies.pop()
+
+	# Before /startgame, anyone who can see the channel (it needs the crew role).
+	assert run(30) == (bridge_status(g, ship), {"ephemeral": True})
+	with pytest.raises(UserError, match="hasn't started"):
+		run(31)
+	# After it, the same people as on the bridge.
+	g.state = "in progress"
+	with pytest.raises(UserError, match="no character yet"):
+		run(30)
+	player = Player(id="0001", discord_user_id=1, location="0100")
+	g.players["0001"] = player
+	with pytest.raises(UserError, match="Only crew"):
+		run(30)
+	player.crew_affiliations = ["0100"]
+	assert run(30) == run(31)
+	player.location = "0200"
+	with pytest.raises(UserError, match="aren't aboard"):
+		run(30)
 
 
 def test_help_falls_back_when_the_dm_fails(monkeypatch):

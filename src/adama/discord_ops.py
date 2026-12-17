@@ -1951,20 +1951,22 @@ async def _correct_roles(
 	result: PermissionsUpdate,
 ) -> None:
 	"""Gives the player exactly the crew and office roles the game says they have."""
-	wanted: list[tuple[discord.Role | None, bool]] = [
-		(
-			guild.get_role(created.get(ch.SHIP_ROLE, 0)),
-			ship_id in player.crew_affiliations and not player.dead,
-		)
-		for ship_id, created in galaxy.discord.ship_channels.items()
-	]
-	wanted += [
-		(discord.utils.get(guild.roles, name=name), held)
-		for name, held in office_roles(player, roles).items()
-	]
-	for role, held in wanted:
-		if role is None or held == (role in member.roles):
-			continue
+	wrong: list[tuple[discord.Role, bool]] = []  # and whether they should have it
+	for ship_id, created in galaxy.discord.ship_channels.items():
+		role = guild.get_role(created.get(ch.SHIP_ROLE, 0))
+		crew = ship_id in player.crew_affiliations and not player.dead
+		if role is not None and crew != (role in member.roles):
+			wrong.append((role, crew))
+	for name, holds_office in office_roles(player, roles).items():
+		# Offices go by role name, and a server can have several roles with one name:
+		# any of them will do for a holder, and nobody else may have any.
+		named = [r for r in guild.roles if r.name == name]
+		has = [r for r in named if r in member.roles]
+		if not holds_office:
+			wrong += [(r, False) for r in has]
+		elif named and not has:
+			wrong.append((named[0], True))
+	for role, held in wrong:
 		try:
 			if held:
 				await member.add_roles(role, reason="ADAMA: /updatepermissions")
@@ -2063,7 +2065,7 @@ async def update_permissions(
 	# Players first, the usual way: it also moves them out of voice channels they've lost.
 	synced = await asyncio.gather(*(sync(m, p) for m, p in players))
 
-	refused: set[tuple[int, int]] = set()
+	refused: dict[tuple[int, int], WrongPermission] = {}
 
 	async def fix(item: WrongPermission) -> None:
 		want = item.want
@@ -2077,8 +2079,7 @@ async def update_permissions(
 			logger.warning(
 				"Couldn't fix %s's access to #%s", item.member, item.channel.name
 			)
-			refused.add((item.member.id, item.channel.id))
-			result.failed.append((item.member, f"couldn't change #{item.channel.name}"))
+			refused[item.member.id, item.channel.id] = item
 
 	if wrong:
 		# Whatever that left: non-players, lobby channels, other people's PDAs, and
@@ -2088,14 +2089,24 @@ async def update_permissions(
 		except discord.HTTPException:
 			left = wrong  # setting some of them twice does no harm
 		await asyncio.gather(*(fix(item) for item in left))
+	for (member, player), done in zip(players, synced):
+		if not done and not await sync(member, player):
+			result.failed.append((member, "couldn't be fully updated"))
+	if refused:
+		# That second try may have got some of them through.
+		try:
+			last = await audit_permissions(guild, galaxy, members, roles)
+		except discord.HTTPException:
+			logger.warning("Couldn't check what is still wrong in %s", guild.name)
+		else:
+			still = {(item.member.id, item.channel.id) for item in last}
+			refused = {key: item for key, item in refused.items() if key in still}
+	for item in refused.values():
+		result.failed.append((item.member, f"couldn't change #{item.channel.name}"))
 	for item in wrong:
 		if (item.member.id, item.channel.id) not in refused:
 			verb = "removed from" if item.want.is_empty() else "corrected in"
 			result.changed.append((item.member, f"{verb} #{item.channel.name}"))
-
-	for (member, player), done in zip(players, synced):
-		if not done and not await sync(member, player):
-			result.failed.append((member, "couldn't be fully updated"))
 	await _clear_lost_voice(guild, galaxy, members, result)
 	return result
 

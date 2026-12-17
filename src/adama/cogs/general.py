@@ -9,8 +9,14 @@ from discord.ext import commands
 from adama import channels as ch
 from adama import discord_ops as ops
 from adama.bot import AdamaBot, defer, reply
-from adama.cogs._shared import OFFICES, choices, command_offices, ship_for_channel
-from adama.models.galaxy import Galaxy
+from adama.cogs._shared import (
+	OFFICES,
+	choices,
+	command_offices,
+	ship_for_channel,
+	ship_for_pregame,
+)
+from adama.models.galaxy import STATE_INITIALIZING, Galaxy
 from adama.models.player import Player
 from adama.names import plain_name, with_names
 from adama.perms import UserError, is_gm
@@ -67,7 +73,7 @@ class GeneralCommands(commands.Cog):
 
 	@app_commands.command(
 		name="status",
-		description="The status of your ship (hangar or bridge) or yourself (PDA)",
+		description="The status of your ship (hangar, bridge, or pregame channel before the game) or you (PDA)",
 	)
 	async def status(self, interaction: discord.Interaction):
 		galaxy = self.galaxy(interaction)
@@ -101,15 +107,29 @@ class GeneralCommands(commands.Cog):
 			await reply(interaction, brig_status(galaxy), ephemeral=True)
 			return
 
-		found = ship_for_channel(galaxy, interaction.channel_id)
+		# A ship's pregame channel shows the bridge status.
+		pregame = ship_for_pregame(galaxy, interaction.channel_id)
+		found = (
+			(pregame, ch.SHIP_BRIDGE)
+			if pregame is not None
+			else ship_for_channel(galaxy, interaction.channel_id)
+		)
 		if found is None:
 			raise UserError(
-				"Run /status in a ship's hangar or bridge, the brig, or your PDA."
+				"Run /status in a ship's hangar or bridge (or its pregame channel before "
+				"the game), the brig, or your PDA."
 			)
 		ship, kind = found
-		if not gm:
+		# Before the game there are no players to check: the pregame channel is only
+		# open to people with the ship's crew role.
+		planning = pregame is not None and galaxy.state == STATE_INITIALIZING
+		if not gm and not planning:
 			if player is None:
-				raise UserError("The game hasn't started yet.")
+				raise UserError(
+					"You have no character yet: ask control to add you to the game."
+					if galaxy.started
+					else "The game hasn't started yet."
+				)
 			if player.location != ship.id:
 				raise UserError(f"You aren't aboard the {ship.name}.")
 			if kind == ch.SHIP_BRIDGE and ship.id not in player.crew_affiliations:

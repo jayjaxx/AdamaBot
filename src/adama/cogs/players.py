@@ -370,30 +370,45 @@ class PlayerCommands(commands.Cog):
 				pdas = {u: c for u, c in galaxy.discord.pdas.items() if u != gm.id}
 
 			await defer(interaction, ephemeral=True)
-			changed = []
-			edits = []
-			for channel_id in pdas.values():
-				channel = guild.get_channel(channel_id)
-				if channel is None:
-					continue
-				wanted = ops.PDA_WATCH if watch else discord.PermissionOverwrite()
-				if channel.overwrites_for(gm) != wanted:
-					edits.append(
-						channel.set_permissions(
-							gm, overwrite=ops.PDA_WATCH if watch else None
-						)
+			wanted = ops.PDA_WATCH if watch else discord.PermissionOverwrite()
+			changed: list[str] = []
+			failed: list[str] = []
+
+			async def change(channel: ops.GuildChannel) -> None:
+				try:
+					await channel.set_permissions(
+						gm, overwrite=ops.PDA_WATCH if watch else None
 					)
+				except discord.HTTPException:
+					logger.warning(
+						"Couldn't change %s's access to #%s", gm, channel.name
+					)
+					failed.append(channel.mention)
+				else:
 					changed.append(channel.mention)
+
+			channels = [guild.get_channel(channel_id) for channel_id in pdas.values()]
 			# Every PDA has its own rate limit, so they're all changed at once.
-			await asyncio.gather(*edits)
-		if member is not None and not changed:
+			await asyncio.gather(
+				*(
+					change(channel)
+					for channel in channels
+					if channel is not None and channel.overwrites_for(gm) != wanted
+				)
+			)
+		if member is not None and not changed and not failed:
 			raise UserError(
 				f"You are {'already' if watch else 'not'} watching {member.mention}'s PDA."
 			)
 		verb = "Now watching" if watch else "Stopped watching"
 		await reply(
 			interaction,
-			f"{verb} {len(changed)} PDA(s): {', '.join(changed) or 'none'}.",
+			f"{verb} {len(changed)} PDA(s): {', '.join(changed) or 'none'}."
+			+ (
+				f"\nDiscord refused {len(failed)} (run this again): {', '.join(failed)}."
+				if failed
+				else ""
+			),
 			ephemeral=True,
 		)
 
@@ -414,6 +429,10 @@ class PlayerCommands(commands.Cog):
 			if galaxy.state not in (STATE_INITIALIZING, STATE_IN_PROGRESS):
 				raise UserError("No game is in progress.")
 			await defer(interaction, ephemeral=True)
+			if player is not None:
+				# The option holds their roles from when the command was sent, and this
+				# may have waited for another command since.
+				player = guild.get_member(player.id) or player
 			members = (
 				[player]
 				if player is not None
