@@ -300,6 +300,21 @@ class TravelCommands(commands.Cog):
 				fleet=True,
 			)
 
+	@shuttle.command(name="rename", description="Rename a shuttle")
+	@app_commands.autocomplete(shuttle=any_shuttle_autocomplete)
+	@control_only()
+	async def shuttle_rename(
+		self,
+		interaction: discord.Interaction,
+		shuttle: str,
+		name: app_commands.Range[str, 1, 100],
+	):
+		assert interaction.guild is not None
+		async with self.galaxies.lock(interaction.guild.id):
+			galaxy = self.galaxy(interaction)
+			text, notices = shuttle_rules.rename_shuttle(galaxy, shuttle, name)
+			await self.finish(interaction, galaxy, notices, text, fleet=True)
+
 	@shuttle.command(
 		name="destroy",
 		description="Destroy a shuttle with all its resources and units",

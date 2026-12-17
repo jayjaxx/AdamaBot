@@ -352,12 +352,12 @@ def set_observer(
 	"""/observer and /removeobserver. `by` is None when control runs it; otherwise they
 	must be a first responder who is crew of the Aegis."""
 	if by is not None:
-		aegis = galaxy.ship_by_name(AEGIS)
+		aegis = galaxy.aegis()
 		if aegis is None:
 			raise GameError(f"There is no {AEGIS}, so only control can do this.")
 		if not by.first_responder or aegis.id not in by.crew_affiliations:
 			raise GameError(
-				f"Only first responders who are crew of the {AEGIS} can do this."
+				f"Only first responders who are crew of the {aegis.name} can do this."
 			)
 	if target.dead:
 		raise GameError(f"{mention(target)} is dead.")

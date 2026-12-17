@@ -1,8 +1,11 @@
 """Control's editing commands: /unit, /station and /ship."""
 
 import random
+from copy import deepcopy
+from dataclasses import replace
 
 from adama import ids
+from adama.channels import crew_role_name
 from adama.models.galaxy import Galaxy
 from adama.models.player import LOCATION_BRIG, LOCATION_COMBAT
 from adama.models.resources import RESOURCE_NAMES, StationCost
@@ -109,19 +112,38 @@ def defect_unit(galaxy: Galaxy, unit_id: str, ship: Ship) -> str:
 	return f"`{unit.id}` {unit.name} is now affiliated with the {ship.name}."
 
 
+def _unit_destination(
+	galaxy: Galaxy, destination: str
+) -> tuple[dict[str, Unit], str, Ship]:
+	"""The units aboard a ship or shuttle, what to call it, and the ship (or the
+	shuttle's ship)."""
+	ship = galaxy.ship_by_name(destination)
+	if ship is not None:
+		return ship.units, f"the {ship.name}", ship
+	found = galaxy.find_shuttle(destination)
+	if found is not None:
+		return found[1].units, found[1].name, found[0]
+	raise GameError(f'There is no ship or shuttle named "{destination}".')
+
+
+def duplicate_unit(galaxy: Galaxy, unit_id: str, destination: str) -> str:
+	"""/unit duplicate: a new unit just like it (affiliation too), undamaged and ready."""
+	_, unit = find_unit(galaxy, unit_id)
+	units, where, ship = _unit_destination(galaxy, destination)
+	copy = replace(
+		unit, id=_new_id(galaxy, ids.UNIT, ship), damaged=False, exhausted=False
+	)
+	units[copy.id] = copy
+	galaxy.used_unit_ids.add(copy.id)
+	return f"Duplicated `{unit.id}` {unit.name} aboard {where} as `{copy.id}`."
+
+
 def teleport_unit(
 	galaxy: Galaxy, unit_id: str, destination: str
 ) -> tuple[str, list[Notice]]:
 	"""/unit teleport: moves a unit to any ship or shuttle, keeping its affiliation."""
 	holder, unit = find_unit(galaxy, unit_id)
-	ship = galaxy.ship_by_name(destination)
-	found = galaxy.find_shuttle(destination)
-	if ship is not None:
-		units, where = ship.units, f"the {ship.name}"
-	elif found is not None:
-		units, where = found[1].units, found[1].name
-	else:
-		raise GameError(f'There is no ship or shuttle named "{destination}".')
+	units, where, _ = _unit_destination(galaxy, destination)
 	if units is holder:
 		raise GameError(f"`{unit.id}` {unit.name} is already aboard {where}.")
 	del holder[unit.id]
@@ -156,6 +178,53 @@ def conjure_station(galaxy: Galaxy, ship: Ship, name: str) -> Station:
 	station = Station(id=_new_id(galaxy, ids.STATION, ship), name=name)
 	ship.stations[station.id] = station
 	return station
+
+
+def _how_to_move_there(galaxy: Galaxy, ship: Ship, station: Station) -> str:
+	"""The council chambers and brig aren't moved by making a station for them."""
+	text = ""
+	if (
+		station.has_rules_of("Council Chamber")
+		and galaxy.council_chambers_ship != ship.id
+	):
+		text += " To move the council chambers there, use /relocate."
+	if station.has_rules_of("Brig") and galaxy.brig_ship != ship.id:
+		text += " To move the brig there, use /movebrig."
+	return text
+
+
+def duplicate_station(galaxy: Galaxy, station_id: str, ship: Ship) -> str:
+	"""/station duplicate: a new station set up just like it, undamaged and ready."""
+	_, station = find_station(galaxy, station_id)
+	copy = replace(
+		deepcopy(station),
+		id=_new_id(galaxy, ids.STATION, ship),
+		damaged=False,
+		exhausted=False,
+		riot=False,
+		units_used_this_turn=[],
+		patients=[],
+	)
+	ship.stations[copy.id] = copy
+	return (
+		f"Duplicated `{station.id}` {station.name} on the {ship.name} as `{copy.id}`."
+		+ _how_to_move_there(galaxy, ship, copy)
+	)
+
+
+def rename_station(galaxy: Galaxy, station_id: str, name: str) -> str:
+	ship, station = find_station(galaxy, station_id)
+	name = name.strip()
+	if not name:
+		raise GameError("The station needs a name.")
+	old = station.name
+	station.rename(name)
+	text = f"`{station.id}` {old} is now called {name}."
+	if station.original_name and name != station.original_name:
+		text += f" It still works as a {station.original_name}."
+	else:
+		text += _how_to_move_there(galaxy, ship, station)
+	return text
 
 
 def _resource_or_crew(what: str) -> tuple[str, bool]:
@@ -302,15 +371,46 @@ def destroy_station(galaxy: Galaxy, station_id: str) -> tuple[str, list[Notice]]
 # Ships
 
 
-def conjure_ship(galaxy: Galaxy, name: str, coordinates: str) -> Ship:
-	"""A new empty ship. The cog creates its channels and crew role."""
+def free_ship_name(galaxy: Galaxy, name: str, ship: Ship | None = None) -> str:
+	"""A name nothing else has (`ship` may keep its own)."""
 	name = name.strip()
 	if not name:
 		raise GameError("The ship needs a name.")
-	if galaxy.ship_by_name(name) is not None:
+	if galaxy.ship_by_name(name) not in (None, ship):
 		raise GameError(f'A ship named "{name}" already exists.')
 	if galaxy.find_shuttle(name) is not None:
 		raise GameError(f'"{name}" is already the name of a shuttle.')
+	aegis = galaxy.aegis()
+	if name.casefold() == "aegis" and aegis not in (None, ship):
+		assert aegis is not None
+		raise GameError(
+			f"The {aegis.name} has the Aegis' special rules, so no other ship can be "
+			"called Aegis."
+		)
+	return name
+
+
+def rename_ship(galaxy: Galaxy, ship: Ship, name: str) -> list[Notice]:
+	"""/ship rename. The cog renames its crew role and channels."""
+	name = free_ship_name(galaxy, name, ship)
+	old = ship.name
+	if name == old:
+		return []
+	ship.rename(name)
+	# The dead get these roles back, by name, if they're resurrected.
+	for player in galaxy.players.values():
+		if player.stored_state is not None:
+			player.stored_state["roles"] = [
+				crew_role_name(name) if role == crew_role_name(old) else role
+				for role in player.stored_state.get("roles", [])
+			]
+	text = f"The {old} is now called the **{name}**."
+	return [Notice(HANGAR, text, ship.id), Notice(BRIDGE, text, ship.id)]
+
+
+def conjure_ship(galaxy: Galaxy, name: str, coordinates: str) -> Ship:
+	"""A new empty ship. The cog creates its channels and crew role."""
+	name = free_ship_name(galaxy, name)
 	coordinates = check_coordinates(coordinates)
 	try:
 		ship_id = ids.next_ship_id(galaxy)

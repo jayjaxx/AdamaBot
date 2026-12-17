@@ -135,7 +135,11 @@ class ShipCommands(commands.Cog):
 		station = (
 			ship.stations.get(str(interaction.namespace.station)) if ship else None
 		)
-		if ship is None or station is None or station.name != st_rules.SICKBAY:
+		if (
+			ship is None
+			or station is None
+			or not station.has_rules_of(st_rules.SICKBAY)
+		):
 			return []
 		return choices(
 			[(f"{u.id} {u.name}", u.id) for u in st_rules.available_patients(ship)],

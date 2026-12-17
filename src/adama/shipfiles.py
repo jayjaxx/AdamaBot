@@ -74,10 +74,13 @@ EMPTY_OBJECT: Leaf = (
 
 RESOURCES = {name: NONNEG for name in RESOURCE_NAMES}
 COST = {**RESOURCES, "crew_keyword": STR, "crew_amount": NONNEG}
+# Only there if something with special rules was renamed (see models/renaming.py).
+ORIGINAL_NAME = {"original_name": Optional(STR)}
 UNIT = {"name": STR, "affiliation": STR, "damaged": BOOL, "exhausted": BOOL}
 
 SHIP_SCHEMA = {
 	"name": STR,
+	**ORIGINAL_NAME,
 	"coordinates": COORDS,
 	"next_coordinates": OPT_COORDS,
 	"sabotage_coordinates": OPT_COORDS,
@@ -105,6 +108,7 @@ SHIP_SCHEMA = {
 	"stations": MapOf(
 		{
 			"name": STR,
+			**ORIGINAL_NAME,
 			"description": STR,
 			"usable": BOOL,
 			"reusable": BOOL,
@@ -144,6 +148,7 @@ SHIP_SCHEMA = {
 	"action_cards": MapOf(
 		{
 			"name": STR,
+			**ORIGINAL_NAME,
 			"affiliation": STR,
 			"affiliation_restricted": BOOL,
 			"retained": BOOL,
@@ -320,6 +325,20 @@ def parse_ship(content: bytes | str) -> tuple[Ship | None, list[str]]:
 	return Ship.from_dict(ship_id, body), []
 
 
+def save_ship(ship: Ship) -> tuple[ShipFile, list[str]]:
+	"""/ship save: the ship as a file, and anything /loadship would refuse in it (such as
+	IDs from other ships or conjured mid-game)."""
+	data = ship.to_file_dict()
+	# Countdowns aren't part of a ship, so a loaded one could never finish them.
+	body = data[ship.id]
+	body["jumping"] = False
+	for shuttle in body["shuttles"].values():
+		shuttle["launching"] = False
+	content = json.dumps(data, indent=4, ensure_ascii=False).encode()
+	name = re.sub(r"[^a-z0-9]", "", ship.name.casefold()) or ship.id
+	return ShipFile(f"{name}.json", content), parse_ship(content)[1]
+
+
 def _shuttle_names(ship: Ship) -> set[str]:
 	return {shuttle.name.casefold() for shuttle in ship.shuttles.values()}
 
@@ -348,6 +367,7 @@ def validate_ship_files(
 	taken_ids = galaxy.all_ids() | galaxy.used_unit_ids
 	taken_names = galaxy.all_ship_names()
 	taken_shuttles = {shuttle.name.casefold() for _, shuttle in galaxy.iter_shuttles()}
+	aegis = galaxy.aegis()
 
 	for file in files:
 		if not file.filename.lower().endswith(".json"):
@@ -367,6 +387,22 @@ def validate_ship_files(
 				f'{file.filename}: a ship named "{ship.name}" is already loaded'
 			)
 			clashes = True
+		elif ship.is_aegis and aegis is not None:
+			problems.append(
+				f"{file.filename}: the {aegis.name} already has the Aegis' special "
+				"rules, and only one ship can"
+			)
+			clashes = True
+		if ship.name.casefold() in taken_shuttles | _shuttle_names(ship):
+			problems.append(
+				f'{file.filename}: "{ship.name}" is already the name of a shuttle'
+			)
+			clashes = True
+		for name in sorted(_shuttle_names(ship) & taken_names):
+			problems.append(
+				f'{file.filename}: shuttle "{name}" has the name of a ship already loaded'
+			)
+			clashes = True
 		for object_id in sorted(_object_ids(ship) & taken_ids):
 			problems.append(
 				f"{file.filename}: ID {object_id} clashes with an ID already loaded"
@@ -381,6 +417,8 @@ def validate_ship_files(
 		taken_ids |= {ship.id} | _object_ids(ship)
 		taken_names.add(ship.name.casefold())
 		taken_shuttles |= _shuttle_names(ship)
+		if ship.is_aegis:
+			aegis = ship
 		ships.append(ship)
 
 	if problems:

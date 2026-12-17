@@ -226,6 +226,30 @@ class CardCommands(commands.Cog):
 				"/card description and its use with /card retain.",
 			)
 
+	@card.command(
+		name="duplicate",
+		description="Copy an action card, with a new ID, to a player's hand or a ship",
+	)
+	@app_commands.describe(
+		player="Give the copy to this player…", ship_name="…or leave it on this ship"
+	)
+	@app_commands.autocomplete(card=any_card_autocomplete, ship_name=ship_autocomplete)
+	@control_only()
+	async def card_duplicate(
+		self,
+		interaction: discord.Interaction,
+		card: str,
+		player: discord.Member | None = None,
+		ship_name: str | None = None,
+	):
+		assert interaction.guild is not None
+		async with self.galaxies.lock(interaction.guild.id):
+			galaxy = self.galaxy(interaction)
+			text, notices = card_rules.duplicate(
+				galaxy, card, *self.recipient(galaxy, player, ship_name)
+			)
+			await self.finish(interaction, galaxy, notices, text)
+
 	@card.command(name="description", description="Set an action card's text")
 	@app_commands.autocomplete(card=any_card_autocomplete)
 	@control_only()
@@ -274,6 +298,21 @@ class CardCommands(commands.Cog):
 			text = card_rules.set_affiliation(
 				galaxy, card, ship_named(galaxy, ship_name), restricted
 			)
+			await self.finish(interaction, galaxy, [], text)
+
+	@card.command(name="rename", description="Rename an action card")
+	@app_commands.autocomplete(card=any_card_autocomplete)
+	@control_only()
+	async def card_rename(
+		self,
+		interaction: discord.Interaction,
+		card: str,
+		name: app_commands.Range[str, 1, 100],
+	):
+		assert interaction.guild is not None
+		async with self.galaxies.lock(interaction.guild.id):
+			galaxy = self.galaxy(interaction)
+			text = card_rules.rename(galaxy, card, name)
 			await self.finish(interaction, galaxy, [], text)
 
 	@card.command(name="destroy", description="Destroy an action card")

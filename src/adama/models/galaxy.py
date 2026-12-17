@@ -72,6 +72,9 @@ class DiscordState:
 	channels: dict[str, int] = field(default_factory=dict)
 	# Per-ship category, channels and crew role, keyed by ship ID then by kind.
 	ship_channels: dict[str, dict[str, int]] = field(default_factory=dict)
+	# Crew roles /ship rename changed, by the name they had at first. They stay renamed,
+	# and go back to a ship with that first name if a later game has one.
+	renamed_crew_roles: dict[str, int] = field(default_factory=dict)
 	# Pregame lobby.
 	start_message_id: int | None = None
 	queue: list[int] = field(default_factory=list)
@@ -94,6 +97,7 @@ class DiscordState:
 		return {
 			"channels": dict(self.channels),
 			"ship_channels": {id: dict(c) for id, c in self.ship_channels.items()},
+			"renamed_crew_roles": dict(self.renamed_crew_roles),
 			"start_message_id": self.start_message_id,
 			"queue": list(self.queue),
 			"admitted": list(self.admitted),
@@ -114,6 +118,7 @@ class DiscordState:
 			queue=list(data["queue"]),
 			admitted=list(data["admitted"]),
 			# Missing from games saved before these existed.
+			renamed_crew_roles=dict(data.get("renamed_crew_roles", {})),
 			keep_roles=data.get("keep_roles", False),
 			admitted_by_role=set(data.get("admitted_by_role", [])),
 			pdas={int(user): channel for user, channel in data["pdas"].items()},
@@ -184,6 +189,13 @@ class Galaxy:
 		folded = name.casefold()
 		for ship in self.ships.values():
 			if ship.name.casefold() == folded:
+				return ship
+		return None
+
+	def aegis(self) -> Ship | None:
+		"""The ship with the Aegis' special rules, even if it has been renamed."""
+		for ship in self.ships.values():
+			if ship.is_aegis:
 				return ship
 		return None
 

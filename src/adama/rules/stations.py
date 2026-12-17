@@ -92,7 +92,7 @@ def available_patients(ship: Ship) -> list[Unit]:
 
 def pick_patient(ship: Ship, station: Station, unit_id: str | None) -> Unit | None:
 	"""The damaged unit a Sickbay takes as an input (None for every other station)."""
-	if station.name != SICKBAY:
+	if not station.has_rules_of(SICKBAY):
 		if unit_id is not None:
 			raise GameError(f"Only a {SICKBAY} takes a patient, not {station.name}.")
 		return None
@@ -189,8 +189,8 @@ def crew_needed(station: Station, cost: StationCost, labour: bool) -> int:
 	slot (refused on Guard Quarters, and where trained crew is needed)."""
 	if not labour:
 		return cost.crew_amount
-	if station.name == GUARD_QUARTERS:
-		raise GameError(f"{PRISONER_LABOUR} can't be used on Guard Quarters.")
+	if station.has_rules_of(GUARD_QUARTERS):
+		raise GameError(f"{PRISONER_LABOUR} can't be used on {station.name}.")
 	if cost.crew_amount == 0:
 		raise GameError(f"{station.name} needs no crew.")
 	if cost.crew_keyword.casefold() not in LABOUR_CREW.casefold():
@@ -431,7 +431,7 @@ def damage(galaxy: Galaxy, target: str, rng: random.Random) -> tuple[str, list[N
 	]
 	station.units_used_this_turn.clear()
 	station.patients.clear()
-	if ship.name == AEGIS:
+	if ship.is_aegis:
 		ship.damage_taken_this_turn += 1
 	text = f"`{station.id}` **{station.name}** has been damaged."
 	if station.damaged_description:
@@ -460,11 +460,11 @@ def riot_at(ship: Ship, station: Station) -> list[Notice]:
 			ship.id,
 		)
 	]
-	if station.name == CELLS:
+	if station.has_rules_of(CELLS):
 		notices.append(
 			Notice(
 				CONTROL,
-				f"A riot broke out in the Cells `{station.id}` on the {ship.name} (Vulcan special rule).",
+				f"A riot broke out in the {station.name} `{station.id}` on the {ship.name} (Vulcan special rule).",
 				claim=True,
 				links=((BRIDGE, ship.id),),
 			)

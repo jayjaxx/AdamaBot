@@ -46,7 +46,9 @@ def current_ship(galaxy: Galaxy, player: Player) -> Ship | None:
 
 def has_sickbay(ship: Ship) -> bool:
 	"""An undamaged station named Sickbay (a riot doesn't stop it)."""
-	return any(s.name == SICKBAY and not s.damaged for s in ship.stations.values())
+	return any(
+		s.has_rules_of(SICKBAY) and not s.damaged for s in ship.stations.values()
+	)
 
 
 def healing_ship(galaxy: Galaxy, player: Player) -> Ship | None:

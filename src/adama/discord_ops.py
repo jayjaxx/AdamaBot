@@ -566,6 +566,24 @@ async def adopt_chat(
 	return others
 
 
+async def _reclaim_crew_role(
+	guild: discord.Guild, galaxy: Galaxy, role_name: str
+) -> discord.Role | None:
+	"""The role that had this name until /ship rename changed it, with the name put back,
+	so its members are this ship's crew. None if a ship in this game is using it."""
+	role = guild.get_role(galaxy.discord.renamed_crew_roles.get(role_name, 0))
+	in_use = {c.get(ch.SHIP_ROLE) for c in galaxy.discord.ship_channels.values()}
+	if role is None or role.id in in_use:
+		return None
+	try:
+		await role.edit(name=role_name, reason="ADAMA: its ship is back")
+	except discord.HTTPException:
+		logger.warning("Couldn't rename role %s to %s", role.name, role_name)
+		return None
+	del galaxy.discord.renamed_crew_roles[role_name]
+	return role
+
+
 async def create_ship_channels(
 	guild: discord.Guild,
 	galaxy: Galaxy,
@@ -584,6 +602,8 @@ async def create_ship_channels(
 	role = guild.get_role(role_id) if role_id is not None else None
 	if role is None:
 		role = discord.utils.get(guild.roles, name=role_name)
+	if role is None:
+		role = await _reclaim_crew_role(guild, galaxy, role_name)
 	if role is None:
 		role = await guild.create_role(
 			name=role_name, reason=f"ADAMA: crew of {ship.name}"
@@ -625,6 +645,105 @@ async def create_ship_channels(
 	created[ch.SHIP_ROLE] = role.id
 	galaxy.discord.ship_channels[ship.id] = created
 	return adopted
+
+
+async def rename_crew_role(
+	guild: discord.Guild, galaxy: Galaxy, ship: Ship, name: str
+) -> None:
+	"""Renames the ship's crew role to go with its new name. The bot looks crews up by
+	role name, so no other role may have it."""
+	role = guild.get_role(
+		galaxy.discord.ship_channels.get(ship.id, {}).get(ch.SHIP_ROLE, 0)
+	)
+	role_name = ch.crew_role_name(name)
+	if any(r.name == role_name and r != role for r in guild.roles):
+		raise UserError(
+			f'There is already another role called "{role_name}": rename or delete it first.'
+		)
+	if role is None or role.name == role_name:
+		return
+	try:
+		await role.edit(name=role_name, reason="ADAMA: /ship rename")
+	except discord.HTTPException as error:
+		raise UserError(
+			f"Discord wouldn't rename the {role.name} role, so nothing was changed."
+		) from error
+	renamed = galaxy.discord.renamed_crew_roles
+	if renamed.get(role_name) == role.id:
+		del renamed[role_name]  # it has its first name again
+	elif role.id not in renamed.values():
+		renamed[ch.crew_role_name(ship.name)] = role.id
+
+
+def _same_name(a: str, b: str, kind: str) -> bool:
+	"""Whether Discord would give both names to the same channel: it drops most
+	punctuation from text channel names."""
+	if kind != ch.TEXT:
+		return a == b
+
+	def key(name: str) -> str:
+		name = re.sub(r"[^\w-]", "", _normalise(name, kind))
+		return re.sub(r"-+", "-", name).strip("-")
+
+	return key(a) == key(b)
+
+
+@dataclass
+class _Rename:
+	"""The renames under way for one channel, done one at a time."""
+
+	lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+	waiting: int = 0
+	# The name just given: the bot's copy of the channel may not show it yet.
+	name: str | None = None
+
+
+_renames: dict[int, _Rename] = {}
+
+
+async def rename_ship_channels(
+	guild: discord.Guild, galaxy: Galaxy, ship: Ship
+) -> list[str]:
+	"""Gives the ship's category, channels and VCs names that go with its own. Discord
+	allows two renames per channel every ten minutes and discord.py waits for the next,
+	so don't hold the game's lock. If the ship is renamed again meanwhile, the last name
+	wins. Returns the channels Discord wouldn't rename."""
+	created = galaxy.discord.ship_channels.get(ship.id, {})
+	failed: list[str] = []
+
+	async def rename(channel_id: int, kind: str) -> None:
+		state = _renames.setdefault(channel_id, _Rename())
+		state.waiting += 1
+		try:
+			async with state.lock:
+				channel = guild.get_channel(channel_id)
+				if channel is None:
+					return
+				# The ship's name now, not when this started waiting.
+				channel_type, name = ch.ship_channel_names(ship.name)[kind]
+				if _same_name(state.name or channel.name, name, channel_type):
+					return
+				try:
+					await channel.edit(name=name, reason="ADAMA: /ship rename")
+					state.name = name
+				except discord.NotFound:
+					pass  # deleted meanwhile
+				except discord.HTTPException:
+					logger.warning("Couldn't rename #%s to %s", channel.name, name)
+					failed.append(channel.name)
+		finally:
+			state.waiting -= 1
+			if not state.waiting:
+				_renames.pop(channel_id, None)
+
+	await asyncio.gather(
+		*(
+			rename(created[kind], kind)
+			for kind in ch.ship_channel_names(ship.name)
+			if kind in created
+		)
+	)
+	return failed
 
 
 async def delete_ship_channels(

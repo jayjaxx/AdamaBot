@@ -26,7 +26,6 @@ from adama.perms import UserError, control_only, is_gm
 from adama.rules import Notice
 from adama.rules import combat as combat_rules
 from adama.rules import editing
-from adama.rules.stations import AEGIS
 
 logger = logging.getLogger()
 
@@ -191,7 +190,7 @@ class CombatCommands(commands.Cog):
 			commanding = (
 				ship_named(galaxy, commanding_ship)
 				if commanding_ship
-				else galaxy.ship_by_name(AEGIS)
+				else galaxy.aegis()
 			)
 			coords, change = combat_rules.lockdown(galaxy, coordinates, commanding)
 			await defer(interaction, ephemeral=True)
@@ -436,6 +435,19 @@ class CombatCommands(commands.Cog):
 				fleet=True,
 			)
 
+	@unit.command(
+		name="duplicate",
+		description="Copy a unit, with a new ID, to any ship or shuttle (keeps its affiliation)",
+	)
+	@app_commands.autocomplete(
+		unit=any_unit_autocomplete, destination=ship_or_shuttle_autocomplete
+	)
+	@control_only()
+	async def unit_duplicate(
+		self, interaction: discord.Interaction, unit: str, destination: str
+	):
+		await self._edit_unit(interaction, editing.duplicate_unit, unit, destination)
+
 	@unit.command(name="heal", description="Repair a damaged unit")
 	@app_commands.autocomplete(unit=any_unit_autocomplete)
 	@control_only()
@@ -450,9 +462,12 @@ class CombatCommands(commands.Cog):
 	async def unit_defect(
 		self, interaction: discord.Interaction, unit: str, ship_name: str
 	):
-		assert interaction.guild is not None
-		ship = ship_named(self.galaxy(interaction), ship_name)
-		await self._edit_unit(interaction, editing.defect_unit, unit, ship)
+		await self._edit_unit(
+			interaction,
+			lambda galaxy: editing.defect_unit(
+				galaxy, unit, ship_named(galaxy, ship_name)
+			),
+		)
 
 	@unit.command(
 		name="rename",

@@ -47,8 +47,12 @@ def check_coordinates(coordinates: str) -> str:
 	return coordinates
 
 
-def _damaged(ship: Ship, name: str) -> bool:
-	return any(s.name == name and s.damaged for s in ship.stations.values())
+def _damaged(ship: Ship, name: str) -> list[str]:
+	"""The names of the ship's damaged stations with this one's rules."""
+	stations = ship.stations.values()
+	return list(
+		dict.fromkeys(s.name for s in stations if s.has_rules_of(name) and s.damaged)
+	)
 
 
 def _not_here(ship: Ship, coordinates: str) -> str:
@@ -97,11 +101,11 @@ def start_jump(
 	if ship.sabotage_coordinates == ship.coordinates:
 		ship.sabotage_coordinates = ""  # it's already there
 	if not force:
-		drives = [s for s in ship.stations.values() if s.name == JUMP_DRIVE]
+		drives = [s for s in ship.stations.values() if s.has_rules_of(JUMP_DRIVE)]
 		if not drives:
 			raise GameError(f"The {ship.name} has no Jump Drive.")
 		if not any(s.exhausted for s in drives):
-			raise GameError("The Jump Drive hasn't been activated this turn.")
+			raise GameError(f"The {drives[0].name} hasn't been activated this turn.")
 	if ship.isolated:
 		raise GameError(f"{sentence(isolation(ship.name))} Until then it can't jump.")
 	if ship.jumping:
@@ -129,7 +133,7 @@ def start_jump(
 	alert = f"The {ship.name} is preparing to jump to {ship.next_coordinates} ({distance}, {cost})"
 	if ship.sabotage_coordinates:
 		alert += f", subbed to **{ship.sabotage_coordinates}**"
-	damaged = [n for n in (JUMP_DRIVE, FUEL_STORAGE) if _damaged(ship, n)]
+	damaged = _damaged(ship, JUMP_DRIVE) + _damaged(ship, FUEL_STORAGE)
 	if damaged:
 		alert += f". Damaged: {', '.join(damaged)}"
 	return jump, [

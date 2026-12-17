@@ -49,7 +49,7 @@ def format_station(station: Station, start_mark: str = "") -> str:
 			part
 			for part in (
 				_crew(station.input.crew_keyword, station.input.crew_amount),
-				"1 damaged unit" if station.name == SICKBAY else "",
+				"1 damaged unit" if station.has_rules_of(SICKBAY) else "",
 				", ".join(f"{a} {r}" for r, a in station.input.nonzero().items()),
 			)
 			if part

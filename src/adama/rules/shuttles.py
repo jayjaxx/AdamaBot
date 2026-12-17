@@ -279,14 +279,31 @@ def teleport_shuttle(galaxy: Galaxy, name: str, destination: Ship) -> list[Notic
 	return notices
 
 
-def conjure_shuttle(galaxy: Galaxy, name: str, ship: Ship) -> Shuttle:
+def _free_name(galaxy: Galaxy, name: str, shuttle: Shuttle | None = None) -> str:
+	"""A name nothing else has (`shuttle` may keep its own)."""
 	name = name.strip()
 	if not name:
 		raise GameError("The shuttle needs a name.")
-	if galaxy.find_shuttle(name) is not None:
+	found = galaxy.find_shuttle(name)
+	if found is not None and found[1] is not shuttle:
 		raise GameError(f'A shuttle named "{name}" already exists.')
 	if galaxy.ship_by_name(name) is not None:
 		raise GameError(f'"{name}" is already the name of a ship.')
+	return name
+
+
+def rename_shuttle(
+	galaxy: Galaxy, old_name: str, name: str
+) -> tuple[str, list[Notice]]:
+	"""/shuttle rename: tells the hangar it's docked at, as people type its name."""
+	ship, shuttle = shuttle_named(galaxy, old_name)
+	old, shuttle.name = shuttle.name, _free_name(galaxy, name, shuttle)
+	text = f"The shuttle {old} is now called {shuttle.name}."
+	return text, [Notice(HANGAR, text, ship.id)]
+
+
+def conjure_shuttle(galaxy: Galaxy, name: str, ship: Ship) -> Shuttle:
+	name = _free_name(galaxy, name)
 	try:
 		shuttle_id = ids.next_object_id(
 			galaxy, ids.SHUTTLE, ids.conjure_prefix(galaxy, ship.prefix)

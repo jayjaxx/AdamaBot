@@ -238,6 +238,7 @@ class GameCommands(commands.Cog):
 			new = Galaxy(guild.id, state=STATE_INITIALIZING, player_limit=player_limit)
 			new.discord.channels = galaxy.discord.channels
 			new.discord.keep_roles = keep_roles
+			new.discord.renamed_crew_roles = galaxy.discord.renamed_crew_roles
 			self.galaxies.save(new)
 			setup = ops.get_text(guild, new, ch.CONTROL_SETUP)
 			if archive is not None:

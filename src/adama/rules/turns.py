@@ -14,7 +14,7 @@ from adama.rules.players import (
 	start_of_turn_reminder,
 )
 from adama.rules import prisoner_labour
-from adama.rules.stations import AEGIS, random_riot
+from adama.rules.stations import random_riot
 
 RATION_MODIFIERS = {
 	"luxurious": 4,
@@ -133,7 +133,7 @@ def morale_roll(
 		level, amount, modifier = eat(ship, resource)
 		result.rations[resource] = (level, amount)
 		result.modifiers[f"{resource} ({level})"] = modifier
-	if ship.name == AEGIS:
+	if ship.is_aegis:
 		result.modifiers["damage taken"] = -(ship.damage_taken_this_turn // 3)
 	result.modifiers["ship (temporary)"] = ship.morale_roll_modifiers.temp
 	result.modifiers["ship (permanent)"] = ship.morale_roll_modifiers.perm

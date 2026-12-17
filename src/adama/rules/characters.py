@@ -55,7 +55,9 @@ def sickbays_near(galaxy: Galaxy, player: Player) -> list[Ship]:
 	return [
 		ship
 		for ship in galaxy.ships_at(here)
-		if any(s.name == SICKBAY and not s.damaged for s in ship.stations.values())
+		if any(
+			s.has_rules_of(SICKBAY) and not s.damaged for s in ship.stations.values()
+		)
 	]
 
 

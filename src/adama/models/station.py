@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
+from adama.models.renaming import Renamable
 from adama.models.resources import ResourcesContainer, StationCost
 
 
@@ -37,7 +38,19 @@ SICKBAY_DESCRIPTION = "Heal 1 wounded crew at the end of the turn"
 
 
 @dataclass
-class Station:
+class Station(Renamable):
+	SPECIAL_NAMES: ClassVar[frozenset[str]] = frozenset(
+		{
+			"brig",
+			"cells",
+			"council chamber",
+			"fuel storage",
+			"guard quarters",
+			"jump drive",
+			"sickbay",
+		}
+	)
+
 	id: str
 	name: str
 	description: str = ""
@@ -57,6 +70,8 @@ class Station:
 	units_used_this_turn: list[str] = field(default_factory=list)
 	# Units a Sickbay heals at /endturn (also listed in units_used_this_turn).
 	patients: list[str] = field(default_factory=list)
+	# See Renamable.
+	original_name: str = ""
 
 	def to_dict(self) -> dict[str, Any]:
 		return {
@@ -77,6 +92,7 @@ class Station:
 			"modes": [mode.to_dict() for mode in self.modes],
 			"units_used_this_turn": list(self.units_used_this_turn),
 			**({"patients": list(self.patients)} if self.patients else {}),
+			**({"original_name": self.original_name} if self.original_name else {}),
 		}
 
 	@classmethod
@@ -107,4 +123,5 @@ class Station:
 			modes=[StationMode.from_dict(mode) for mode in data["modes"]],
 			units_used_this_turn=list(data["units_used_this_turn"]),
 			patients=list(data.get("patients", [])),
+			original_name=data.get("original_name", ""),
 		)

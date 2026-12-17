@@ -1,5 +1,7 @@
 """Action cards: held in a player's hand (a dead player's 'ghost') or unclaimed on a ship."""
 
+from dataclasses import replace
+
 from adama import ids
 from adama.models.action_card import ActionCard
 from adama.models.galaxy import Galaxy
@@ -103,7 +105,7 @@ def play(
 	"""/playcard: alerts (and pings) control. Single-use cards are destroyed; once-per-turn
 	cards are exhausted until /endturn."""
 	card = _in_hand(player, card_id)
-	if card.name.casefold() == PRISONER_LABOUR.casefold():
+	if card.has_rules_of(PRISONER_LABOUR):
 		raise GameError(
 			f"{PRISONER_LABOUR} isn't played: use it as crew with the prisoner_labour "
 			"option of /activate or /repair."
@@ -163,9 +165,23 @@ def transfer(
 		raise GameError(f"{held_by} already holds that card.")
 	del source[card.id]
 	dest[card.id] = card
+	where = mention(player) if player else f"the {ship.name}"
+	return f"Moved **{card.name}** from {held_by} to {where}.", _given(card, player)
+
+
+def _new_id(galaxy: Galaxy, ship: Ship) -> str:
+	try:
+		return ids.next_object_id(
+			galaxy, ids.ACTION_CARD, ids.conjure_prefix(galaxy, ship.prefix)
+		)
+	except ids.NoFreeIDError as error:
+		raise GameError(str(error)) from error
+
+
+def _given(card: ActionCard, player: Player | None) -> list[Notice]:
 	if player is None:
-		return f"Moved **{card.name}** from {held_by} to the {ship.name}.", []
-	return f"Moved **{card.name}** from {held_by} to {mention(player)}.", [
+		return []
+	return [
 		Notice(PDA, f"You were given an action card:\n{card_text(card)}", player.id)
 	]
 
@@ -178,20 +194,22 @@ def conjure(
 	if not name:
 		raise GameError("The card needs a name.")
 	dest, player, ship = _holder(galaxy, player, ship)
-	try:
-		card_id = ids.next_object_id(
-			galaxy, ids.ACTION_CARD, ids.conjure_prefix(galaxy, ship.prefix)
-		)
-	except ids.NoFreeIDError as error:
-		raise GameError(str(error)) from error
-	card = ActionCard(id=card_id, name=name, affiliation=ship.id)
+	card = ActionCard(id=_new_id(galaxy, ship), name=name, affiliation=ship.id)
 	dest[card.id] = card
-	notices = (
-		[Notice(PDA, f"You were given an action card:\n{card_text(card)}", player.id)]
-		if player
-		else []
-	)
-	return card, notices
+	return card, _given(card, player)
+
+
+def duplicate(
+	galaxy: Galaxy, card_id: str, player: Player | None, ship: Ship | None
+) -> tuple[str, list[Notice]]:
+	"""/card duplicate: a new card just like it (affiliation too), ready to use."""
+	card, _, _ = find_card(galaxy, card_id)
+	dest, player, ship = _holder(galaxy, player, ship)
+	copy = replace(card, id=_new_id(galaxy, ship), exhausted=False)
+	dest[copy.id] = copy
+	where = mention(player) if player else f"the {ship.name}"
+	text = f"Duplicated `{card.id}` **{card.name}** to {where} as `{copy.id}`."
+	return text, _given(copy, player)
 
 
 def set_description(galaxy: Galaxy, card_id: str, description: str) -> str:
@@ -226,6 +244,16 @@ def set_affiliation(
 		else "anyone can be given it"
 	)
 	return f"**{card.name}** is now affiliated with the {ship.name} ({limit})."
+
+
+def rename(galaxy: Galaxy, card_id: str, name: str) -> str:
+	card, _, held_by = find_card(galaxy, card_id)
+	name = name.strip()
+	if not name:
+		raise GameError("The card needs a name.")
+	old = card.name
+	card.rename(name)
+	return f"`{card.id}` **{old}** (held by {held_by}) is now called **{name}**."
 
 
 def destroy(galaxy: Galaxy, card_id: str) -> str:

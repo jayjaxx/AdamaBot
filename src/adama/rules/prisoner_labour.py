@@ -15,12 +15,12 @@ from adama.rules.stations import PRISONER_LABOUR, riot_at
 
 
 def is_labour(card: ActionCard) -> bool:
-	return card.name.casefold() == PRISONER_LABOUR.casefold()
+	return card.has_rules_of(PRISONER_LABOUR)
 
 
 def label(card: ActionCard) -> str:
 	"""How the card is named as crew in station messages."""
-	return f"{PRISONER_LABOUR} `{card.id}`"
+	return f"{card.name} `{card.id}`"
 
 
 def held_card(galaxy: Galaxy, player: Player | None, card_id: str) -> ActionCard:
@@ -33,9 +33,10 @@ def held_card(galaxy: Galaxy, player: Player | None, card_id: str) -> ActionCard
 	if not is_labour(card):
 		raise GameError(f"**{card.name}** isn't a {PRISONER_LABOUR} card.")
 	if card.exhausted or card.id in galaxy.prisoner_labour:
+		warden = galaxy.ships.get(card.affiliation)
 		raise GameError(
-			f"{label(card)} has already worked a station this turn. It returns to the "
-			"Vulcan at the end of the turn."
+			f"{label(card)} has already worked a station this turn. It returns to "
+			f"{f'the {warden.name}' if warden else 'its ship'} at the end of the turn."
 		)
 	return card
 
@@ -102,7 +103,8 @@ def end_of_turn(galaxy: Galaxy, rng: random.Random) -> list[Notice]:
 				Notice(
 					BRIDGE,
 					f"The prisoners who worked `{station.id}` {station.name} have gone "
-					f"back to the Vulcan quietly (rolled {roll}).",
+					f"back to {f'the {warden.name}' if warden else 'their cells'} "
+					f"quietly (rolled {roll}).",
 					ship.id,
 				)
 			)

@@ -221,7 +221,7 @@ def test_groups_are_control_only():
 	asyncio.run(load_cogs(bot))
 	shuttle = bot.tree.get_command("shuttle")
 	assert isinstance(shuttle, discord.app_commands.Group)
-	assert {c.name for c in shuttle.commands} == {"conjure", "destroy"}
+	assert {c.name for c in shuttle.commands} == {"conjure", "destroy", "rename"}
 	unit = bot.tree.get_command("unit")
 	assert isinstance(unit, discord.app_commands.Group)
 	assert "teleport" not in {c.name for c in unit.commands}

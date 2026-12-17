@@ -1,3 +1,4 @@
+import io
 import logging
 
 import discord
@@ -16,6 +17,7 @@ from adama.rules import Notice
 from adama.rules import editing
 from adama.rules import stations as st_rules
 from adama.rules import jumps as jump_rules
+from adama.shipfiles import save_ship
 
 logger = logging.getLogger()
 
@@ -148,6 +150,24 @@ class EditingCommands(commands.Cog):
 				f"Conjured `{created.id}` {created.name} on the {ship.name}. Set it up "
 				"with /station io, description, flag and the other /station commands.",
 			)
+
+	@station.command(
+		name="duplicate",
+		description="Copy a station and its whole setup, with a new ID, to a ship",
+	)
+	@app_commands.autocomplete(
+		station=station_autocomplete, ship_name=ship_autocomplete
+	)
+	@control_only()
+	async def station_duplicate(
+		self, interaction: discord.Interaction, station: str, ship_name: str
+	):
+		await self.edit(
+			interaction,
+			lambda galaxy: editing.duplicate_station(
+				galaxy, station, ship_named(galaxy, ship_name)
+			),
+		)
 
 	@station.command(
 		name="io",
@@ -285,6 +305,20 @@ class EditingCommands(commands.Cog):
 				f"`{station.id}` {station.name} is now {state}.",
 			)
 
+	@station.command(
+		name="rename",
+		description="Rename a station (one with special rules, e.g. a Sickbay, keeps them)",
+	)
+	@app_commands.autocomplete(station=station_autocomplete)
+	@control_only()
+	async def station_rename(
+		self,
+		interaction: discord.Interaction,
+		station: str,
+		name: app_commands.Range[str, 1, 100],
+	):
+		await self.edit(interaction, editing.rename_station, station, name)
+
 	@station.command(name="destroy", description="Destroy a station")
 	@app_commands.autocomplete(station=station_autocomplete)
 	@control_only()
@@ -323,6 +357,90 @@ class EditingCommands(commands.Cog):
 				)
 				done += "\nPut in the lobby by role:\n" + "\n".join(lines)
 			await self.finish(interaction, galaxy, [], done)
+
+	@ship.command(
+		name="rename",
+		description="Rename a ship, with its channels, VCs and crew role",
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@control_only()
+	async def ship_rename(
+		self,
+		interaction: discord.Interaction,
+		ship_name: str,
+		# With "<name> Disused Compartment", under Discord's 100 characters.
+		new_name: app_commands.Range[str, 1, 75],
+	):
+		guild = interaction.guild
+		assert guild is not None
+		async with self.galaxies.lock(guild.id):
+			galaxy = self.galaxy(interaction)
+			target = ship_named(galaxy, ship_name)
+			old = target.name
+			name = editing.free_ship_name(galaxy, new_name, target)
+			await defer(interaction, ephemeral=True)
+			await ops.rename_crew_role(guild, galaxy, target, name)
+			notices = editing.rename_ship(galaxy, target, name)
+			await self.finish(
+				interaction,
+				galaxy,
+				notices,
+				f"The {old} is now called the {name}. Its channels are being renamed: "
+				"Discord allows two renames per channel every ten minutes, so this can "
+				"take a while if it was renamed recently.",
+			)
+		failed = await ops.rename_ship_channels(guild, galaxy, target)
+		if failed:
+			text = (
+				f"Discord wouldn't rename {', '.join(f'#{n}' for n in failed)}. Run "
+				"/ship rename again with the same name to retry."
+			)
+			try:
+				await reply(interaction, text, ephemeral=True)
+			except discord.HTTPException:
+				# Replies only work for 15 minutes, and the renames can take longer.
+				await ops.send_long(
+					ops.get_text(guild, galaxy, ch.CONTROL_COMMANDS), text
+				)
+
+	@ship.command(
+		name="save",
+		description="Get a ship as it is now as a JSON file, which /loadship can load",
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@control_only()
+	async def ship_save(self, interaction: discord.Interaction, ship_name: str):
+		await defer(interaction, ephemeral=True)
+		galaxy = self.galaxy(interaction)
+		target = ship_named(galaxy, ship_name)
+		file, problems = save_ship(target)
+		held = [
+			card
+			for player in galaxy.players.values()
+			for card in player.action_cards.values()
+			if card.affiliation == target.id
+		]
+		await interaction.followup.send(
+			f"The {target.name} as it is now, without its players or the action cards "
+			"they hold:",
+			file=discord.File(io.BytesIO(file.content), filename=file.filename),
+			ephemeral=True,
+			allowed_mentions=discord.AllowedMentions.none(),
+		)
+		if held:
+			await reply(
+				interaction,
+				f"The {target.name}'s cards in players' hands, so not in the file: "
+				+ ", ".join(f"`{card.id}` {card.name}" for card in held),
+				ephemeral=True,
+			)
+		if problems:
+			await reply(
+				interaction,
+				"/loadship won't accept this file until these are fixed in it:\n"
+				+ "\n".join(f"- {p}" for p in problems),
+				ephemeral=True,
+			)
 
 	@app_commands.command(
 		name="teleportship",

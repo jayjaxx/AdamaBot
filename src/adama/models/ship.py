@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
 from adama.models.action_card import ActionCard
+from adama.models.renaming import Renamable
 from adama.models.resources import ResourcesContainer
 from adama.models.shuttle import Shuttle
 from adama.models.station import Station
@@ -78,11 +79,13 @@ def _default_rations() -> dict[str, RationAmount]:
 
 
 @dataclass
-class Ship:
+class Ship(Renamable):
 	"""A ship in the exact shape of the shipdefs JSON.
 
 	Players aboard are not stored here: a player's location is the source of truth.
 	"""
+
+	SPECIAL_NAMES: ClassVar[frozenset[str]] = frozenset({"aegis"})
 
 	id: str
 	name: str
@@ -113,10 +116,16 @@ class Ship:
 	shuttles: dict[str, Shuttle] = field(default_factory=dict)
 	units: dict[str, Unit] = field(default_factory=dict)
 	action_cards: dict[str, ActionCard] = field(default_factory=dict)
+	# See Renamable.
+	original_name: str = ""
 
 	@property
 	def prefix(self) -> str:
 		return self.id[:2]
+
+	@property
+	def is_aegis(self) -> bool:
+		return self.has_rules_of("Aegis")
 
 	def foreign_ids(self) -> list[str]:
 		"""IDs of units, shuttles and action cards aboard that came from another ship
@@ -127,7 +136,7 @@ class Ship:
 		return sorted(id for id in ids if id[:2] != self.prefix)
 
 	def has_station(self, name: str) -> bool:
-		return any(station.name == name for station in self.stations.values())
+		return any(station.has_rules_of(name) for station in self.stations.values())
 
 	def to_dict(self) -> dict[str, Any]:
 		"""The ship's body, without the ID key wrapping it."""
@@ -163,6 +172,7 @@ class Ship:
 			"action_cards": {
 				id: card.to_dict() for id, card in self.action_cards.items()
 			},
+			**({"original_name": self.original_name} if self.original_name else {}),
 		}
 
 	def to_file_dict(self) -> dict[str, Any]:
@@ -208,4 +218,5 @@ class Ship:
 				id: ActionCard.from_dict(id, c)
 				for id, c in data["action_cards"].items()
 			},
+			original_name=data.get("original_name", ""),
 		)
