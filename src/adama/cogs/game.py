@@ -296,7 +296,7 @@ class GameCommands(commands.Cog):
 
 	@app_commands.command(
 		name="loadship",
-		description="Add ships to the game from ship JSON files",
+		description="Add ships from ship JSON files, while setting up or during a game",
 		extras=GM,
 	)
 	@control_only()

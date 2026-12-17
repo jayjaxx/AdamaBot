@@ -1730,3 +1730,81 @@ def test_jump_countdown_starts_even_if_a_message_fails(monkeypatch):
 	with pytest.raises(discord.HTTPException):
 		asyncio.run(cog.jump.callback(cog, interaction, force=True))
 	assert started == [True]
+
+
+def test_loadship_adds_a_ship_to_a_running_game(monkeypatch):
+	from test_bot import load_cogs, make_bot
+
+	from adama.rules import players as player_rules
+	from adama.rules import turns
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("GameCommands")
+	path = Path(__file__).parent.parent / "shipdefs"
+	g = Galaxy(1, state="in progress", turn_number=3)
+	ships, _ = validate_ship_files(
+		[ShipFile("aegis.json", (path / "aegis.json").read_bytes())], g
+	)
+	g.add_ship(ships[0])
+	player = Player(id="0001", discord_user_id=1, location="0100")
+	g.players["0001"] = player
+
+	guild = _Guild()
+	guild.id, control = 1, guild.control
+	posted, replies, refreshed = [], [], []
+
+	class Setup:
+		async def send(self, text, **kwargs):
+			posted.append(text)
+
+	async def nothing(*args, **kwargs):
+		return None
+
+	async def reply(interaction, text, **kwargs):
+		replies.append(text)
+
+	async def send_long(channel, text, **kwargs):
+		posted.append(text)
+
+	async def refresh(guild, galaxy):
+		refreshed.append(galaxy)
+
+	used = type(cog).loadship.callback.__globals__
+	monkeypatch.setitem(used, "defer", nothing)
+	monkeypatch.setitem(used, "reply", reply)
+	shared = used["ops"]
+	guild.crew.name = ch.crew_role_name("Dione")
+	monkeypatch.setattr(shared, "_create", guild.create)
+	monkeypatch.setattr(shared, "get_control_role", lambda guild, roles: control)
+	monkeypatch.setattr(shared, "get_text", lambda guild, galaxy, key: Setup())
+	monkeypatch.setattr(shared, "send_long", send_long)
+	monkeypatch.setattr(shared, "update_fleet_status", refresh)
+	monkeypatch.setattr(cog.galaxies, "get", lambda id: g)
+	monkeypatch.setattr(cog.galaxies, "save", lambda galaxy: None)
+
+	content = (path / "dione.json").read_bytes()
+
+	async def read():
+		return content
+
+	file = SimpleNamespace(filename="dione.json", size=len(content), read=read)
+	interaction = SimpleNamespace(guild=guild)
+	asyncio.run(cog.loadship.callback(cog, interaction, file))
+
+	dione = g.ship_by_name("Dione")
+	assert dione is not None and g.council_chambers_ship is not None
+	assert g.players == {"0001": player} and g.turn_number == 3  # the game carries on
+	created = g.discord.ship_channels[dione.id]
+	assert {ch.SHIP_HANGAR, ch.SHIP_BRIDGE, ch.SHIP_ROLE} <= created.keys()
+	assert ch.SHIP_PREGAME not in created
+	assert replies == ["Loaded Dione."] and refreshed == [g]
+	# It's a ship like any other: it can be crewed, and takes part in the next turn.
+	player_rules.add_team(g, player, dione)
+	g.end_turn_warned = True
+	assert turns.end_turn(g).ended
+
+	# The same file again is refused, and changes nothing.
+	with pytest.raises(UserError, match="already loaded"):
+		asyncio.run(cog.loadship.callback(cog, interaction, file))
+	assert len(g.ships) == 2
