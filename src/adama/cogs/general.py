@@ -150,9 +150,10 @@ class GeneralCommands(commands.Cog):
 				await reply(
 					interaction,
 					"No character yet: players are created when the game starts.",
+					ephemeral=True,
 				)
 			else:
-				await reply(interaction, pda_status(galaxy, owner))
+				await reply(interaction, pda_status(galaxy, owner), ephemeral=True)
 			return
 
 		if interaction.channel_id == galaxy.discord.channels.get(ch.BRIG):

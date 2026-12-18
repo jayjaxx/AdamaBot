@@ -146,14 +146,12 @@ async def reply(
 			)
 
 
-# Commands whose replies everyone in the channel sees (/status too, in a PDA).
+# Commands whose replies everyone in the channel sees.
 PUBLIC_COMMANDS = {"roll"}
 
 
-def replies_publicly(galaxy: Galaxy, interaction: discord.Interaction) -> bool:
+def replies_publicly(interaction: discord.Interaction) -> bool:
 	command = interaction.command.name if interaction.command else None
-	if command == "status":
-		return interaction.channel_id in galaxy.discord.pdas.values()
 	return command in PUBLIC_COMMANDS
 
 
@@ -220,9 +218,7 @@ class AdamaTree(app_commands.CommandTree):
 		# rate limits) would otherwise miss the 3-second deadline ("Unknown
 		# interaction"). Whether the reply is private is decided now.
 		if interaction.type == discord.InteractionType.application_command:
-			await defer(
-				interaction, ephemeral=not replies_publicly(galaxy, interaction)
-			)
+			await defer(interaction, ephemeral=not replies_publicly(interaction))
 		return True
 
 	async def on_error(

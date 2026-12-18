@@ -594,21 +594,12 @@ def test_back_online_alert_only_during_a_game():
 def test_which_replies_are_public():
 	from adama.bot import defer, replies_publicly
 
-	galaxy = Galaxy(1)
-	galaxy.discord.pdas = {42: 700}
+	def run(command):
+		return SimpleNamespace(command=SimpleNamespace(name=command))
 
-	def run(command, channel_id):
-		return SimpleNamespace(
-			command=SimpleNamespace(name=command), channel_id=channel_id
-		)
-
-	assert replies_publicly(galaxy, run("roll", 1))
-	assert replies_publicly(galaxy, run("status", 700))  # in a PDA
-	assert not replies_publicly(galaxy, run("status", 1))  # hangar or bridge
-	assert not replies_publicly(galaxy, run("travel", 1))
-	assert not replies_publicly(galaxy, run("checkcoords", 1))
-	assert not replies_publicly(galaxy, run("fleet", 1))
-	assert not replies_publicly(galaxy, run("ping", 1))
+	assert replies_publicly(run("roll"))
+	for command in ("status", "travel", "checkcoords", "fleet", "ping"):
+		assert not replies_publicly(run(command)), command
 
 	calls: list = []
 
