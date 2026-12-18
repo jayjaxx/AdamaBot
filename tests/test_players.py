@@ -1416,6 +1416,68 @@ def test_updatepermissions_corrects_roles_and_empties_lost_voice(monkeypatch):
 	assert result.failed == [(player, "couldn't be fully updated")]
 
 
+def test_status_of_one_station(monkeypatch):
+	from test_bot import full_galaxy, load_cogs, make_bot
+
+	from adama.status import bridge_status
+
+	bot = make_bot()
+	asyncio.run(load_cogs(bot))
+	cog = bot.get_cog("GeneralCommands")
+	replies = []
+
+	async def reply(interaction, text, **kwargs):
+		replies.append((text, kwargs))
+
+	monkeypatch.setitem(type(cog).status.callback.__globals__, "reply", reply)
+	g = full_galaxy()
+	ship = g.ships["0800"]
+	player = Player(id="0001", discord_user_id=1, location=ship.id)
+	player.crew_affiliations = [ship.id]
+	g.players = {player.id: player}
+	g.state = "in progress"
+	g.discord.ship_channels = {ship.id: {ch.SHIP_HANGAR: 30, ch.SHIP_BRIDGE: 31}}
+	g.discord.pdas = {1: 32}
+	monkeypatch.setattr(cog, "galaxy", lambda interaction: g)
+
+	def run(channel, station):
+		user = SimpleNamespace(id=1, roles=[])
+		interaction = SimpleNamespace(channel_id=channel, user=user)
+		asyncio.run(cog.status.callback(cog, interaction, station))
+		text, options = replies.pop()
+		assert options == {"ephemeral": True}
+		return text
+
+	drive = next(s for s in ship.stations.values() if s.name == "Jump Drive")
+	effect = drive.damaged_description
+	text = run(31, drive.id)
+	assert run(31, "jump drive") == text
+	assert "does: Allows jumping." in text and f"if damaged: {effect}" in text
+	assert "repair: 1× engineer, 3 materials" in text
+	assert effect not in bridge_status(g, ship)
+	drive.damaged = True
+	assert f"damage effect: {effect}" in bridge_status(g, ship)
+	assert run(31, drive.id).count(effect) == 1
+	assert run(31, "jump") == run(31, f"{drive.id} Jump Drive") == run(31, drive.id)
+	# Every station with that name.
+	assert run(31, "Laboratory").count("**Laboratory**") == 5
+	with pytest.raises(UserError, match="no station"):
+		run(31, "Sickbay")
+	for elsewhere in (30, 32):
+		with pytest.raises(UserError, match="bridge channel"):
+			run(elsewhere, drive.id)
+	player.crew_affiliations = []
+	with pytest.raises(UserError, match="Only crew"):
+		run(31, drive.id)
+
+	def suggest(channel, typed):
+		interaction = SimpleNamespace(channel_id=channel)
+		found = asyncio.run(cog.status_station_autocomplete(interaction, typed))
+		return [c.value for c in found]
+
+	assert suggest(31, "jump") == [drive.id] and suggest(30, "jump") == []
+
+
 def test_status_in_a_pregame_channel_shows_the_bridge(monkeypatch):
 	from test_bot import load_cogs, make_bot
 

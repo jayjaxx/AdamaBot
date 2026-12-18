@@ -66,6 +66,7 @@ def wound(galaxy: Galaxy, player: Player) -> list[Notice]:
 	if player.wounded:
 		raise GameError(f"{mention(player)} is already wounded.")
 	player.wounded = True
+	galaxy.record(f"{mention(player)} was wounded ({location_name(galaxy, player)}).")
 	ships = ", ".join(s.name for s in sickbays_near(galaxy, player)) or "none"
 	wounded = (
 		"**You are wounded.** You can't travel, launch or intercept until you are "
@@ -110,6 +111,7 @@ def kill(galaxy: Galaxy, player: Player) -> list[Notice]:
 	"""Stores everything /resurrect restores, then strips the player of it. Their action
 	cards stay with them (their 'ghost') until control moves them."""
 	_alive(player)
+	galaxy.record(f"{mention(player)} died ({location_name(galaxy, player)}).")
 	notices = cancel_player_launch(galaxy, player, "its pilot has died.")
 	player.clearances.clear()
 	stored: dict[str, Any] = {
@@ -201,6 +203,7 @@ def brig(galaxy: Galaxy, player: Player) -> list[Notice]:
 		notices.append(Notice(HANGAR, f"{mention(player)} is leaving.", origin.id))
 	player.clearances.clear()
 	player.brigged = True
+	galaxy.record(f"{mention(player)} was put in the brig.")
 	player.location = LOCATION_BRIG
 	player.combat_origin_ship = None
 	player.combat_coordinates = None

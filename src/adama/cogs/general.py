@@ -18,6 +18,8 @@ from adama.cogs._shared import (
 )
 from adama.models.galaxy import STATE_INITIALIZING, Galaxy
 from adama.models.player import Player
+from adama.models.ship import Ship
+from adama.models.station import Station
 from adama.names import plain_name, with_names
 from adama.perms import UserError, is_gm
 from adama.rules.players import player_coordinates
@@ -28,6 +30,8 @@ from adama.status import (
 	hangar_status,
 	location_name,
 	pda_status,
+	start_of_turn_mark,
+	station_details,
 )
 
 logger = logging.getLogger()
@@ -46,6 +50,23 @@ HELP_CHOICES = [
 	),
 	app_commands.Choice(name="all, by section", value=HELP_ALL),
 ]
+
+
+def stations_matching(ship: Ship, wanted: str) -> list[Station]:
+	"""The ship's station with this ID (alone or as suggested, "0126 Jump Drive"), or
+	every one with this name, or failing that with this in its name (in any case)."""
+	wanted = wanted.strip()
+	first = wanted.split(maxsplit=1)[0] if wanted else ""
+	if first in ship.stations:
+		return [ship.stations[first]]
+	folded = wanted.casefold()
+	stations = ship.stations.values()
+	found = [s for s in stations if s.name.casefold() == folded]
+	if not found and folded:
+		found = [s for s in stations if folded in s.name.casefold()]
+	if not found:
+		raise UserError(f'The {ship.name} has no station "{wanted}".')
+	return found
 
 
 class GeneralCommands(commands.Cog):
@@ -71,11 +92,31 @@ class GeneralCommands(commands.Cog):
 			f"{interaction.user.mention} rolled a **{result}**.",
 		)
 
+	async def status_station_autocomplete(
+		self, interaction: discord.Interaction, current: str
+	):
+		galaxy = self.galaxy(interaction)
+		ship = ship_for_pregame(galaxy, interaction.channel_id)
+		if ship is None:
+			found = ship_for_channel(galaxy, interaction.channel_id)
+			if found is None or found[1] != ch.SHIP_BRIDGE:
+				return []
+			ship = found[0]
+		return choices(
+			[(f"{s.id} {s.name}", s.id) for s in ship.stations.values()], current
+		)
+
 	@app_commands.command(
 		name="status",
-		description="The status of your ship (hangar, bridge, or pregame channel before the game) or you (PDA)",
+		description="Show your ship (hangar, bridge or pregame channel), one station (bridge, pregame) or you (PDA)",
 	)
-	async def status(self, interaction: discord.Interaction):
+	@app_commands.describe(
+		station="On a bridge or pregame channel: one station, what it does and its damage effect"
+	)
+	@app_commands.autocomplete(station=status_station_autocomplete)
+	async def status(
+		self, interaction: discord.Interaction, station: str | None = None
+	):
 		galaxy = self.galaxy(interaction)
 		user = interaction.user
 		gm = is_gm(user, self.roles)
@@ -89,6 +130,18 @@ class GeneralCommands(commands.Cog):
 			),
 			None,
 		)
+		# A ship's pregame channel shows the bridge status.
+		pregame = ship_for_pregame(galaxy, interaction.channel_id)
+		found = (
+			(pregame, ch.SHIP_BRIDGE)
+			if pregame is not None
+			else ship_for_channel(galaxy, interaction.channel_id)
+		)
+		if station is not None and (found is None or found[1] != ch.SHIP_BRIDGE):
+			raise UserError(
+				"Check a station from its ship's bridge channel (or pregame channel)."
+			)
+
 		if pda_owner is not None:
 			if pda_owner != user.id and not gm:
 				raise UserError("This isn't your PDA.")
@@ -107,13 +160,6 @@ class GeneralCommands(commands.Cog):
 			await reply(interaction, brig_status(galaxy), ephemeral=True)
 			return
 
-		# A ship's pregame channel shows the bridge status.
-		pregame = ship_for_pregame(galaxy, interaction.channel_id)
-		found = (
-			(pregame, ch.SHIP_BRIDGE)
-			if pregame is not None
-			else ship_for_channel(galaxy, interaction.channel_id)
-		)
 		if found is None:
 			raise UserError(
 				"Run /status in a ship's hangar or bridge (or its pregame channel before "
@@ -136,6 +182,13 @@ class GeneralCommands(commands.Cog):
 				raise UserError(
 					f"Only crew of the {ship.name} can check the bridge status."
 				)
+		if station is not None:
+			text = "\n".join(
+				station_details(s, start_of_turn_mark(galaxy, s))
+				for s in stations_matching(ship, station)
+			)
+			await reply(interaction, text, ephemeral=True)
+			return
 		# Only the person who asked sees it, so the status doesn't bury the channel's
 		# conversation.
 		text = (

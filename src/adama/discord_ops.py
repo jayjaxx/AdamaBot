@@ -1140,6 +1140,13 @@ async def update_fleet_status(guild: discord.Guild, galaxy: Galaxy) -> None:
 	)
 
 
+def cancel_fleet_status_refresh(guild: discord.Guild) -> None:
+	"""Drops a scheduled refresh, so it can't run while the fleet record is posted."""
+	pending = _fleet_status_pending.pop(guild.id, None)
+	if pending is not None and not pending.done():
+		pending.cancel()
+
+
 async def _refresh_fleet_status_later(guild: discord.Guild, galaxy: Galaxy) -> None:
 	await asyncio.sleep(FLEET_STATUS_DELAY)
 	try:
@@ -1165,13 +1172,42 @@ async def refresh_fleet_status(guild: discord.Guild, galaxy: Galaxy) -> None:
 			return
 		except discord.NotFound:
 			pass
-	# Start again. Purging the bot's own messages also catches any whose IDs were
-	# never saved (the refresh runs after the command that triggered it has saved).
-	await channel.purge(limit=50, check=lambda m: m.author == guild.me)
+	# Start again. The old messages are deleted by ID, as the fleet record can push
+	# them out of reach of the purge, which catches any whose IDs were never saved
+	# (the refresh runs after the command that triggered it has saved).
+	for message_id in old:
+		try:
+			await channel.get_partial_message(message_id).delete()
+		except discord.NotFound:
+			pass
+	record = galaxy.discord.fleet_record_message_ids
+	await channel.purge(
+		limit=50, check=lambda m: m.author == guild.me and m.id not in record
+	)
 	_fleet_status_shown[guild.id] = chunks
 	galaxy.discord.fleet_status_message_ids = [
 		(await channel.send(chunk, allowed_mentions=NO_MENTIONS)).id for chunk in chunks
 	]
+
+
+async def post_fleet_record(guild: discord.Guild, galaxy: Galaxy) -> None:
+	"""/endgame: the fleet as it stood at the end of each turn, and what happened in it.
+	Picks up where it left off if an earlier attempt failed part-way. Mentions are
+	written out as names, so players who later leave the server stay readable."""
+	if not galaxy.history:
+		return
+	channel = get_text(guild, galaxy, ch.FLEET_STATUS)
+	state = galaxy.discord
+	parts = [
+		f"# Fleet record\nThe fleet at the end of each turn, and what happened "
+		f"during it ({len(galaxy.history)} turns).",
+		*galaxy.history,
+	]
+	chunks = [c for text in parts for c in split_message(with_names(guild, text))]
+	for chunk in chunks[state.fleet_record_posted :]:
+		message = await channel.send(chunk, allowed_mentions=NO_MENTIONS)
+		state.fleet_record_message_ids.append(message.id)
+		state.fleet_record_posted += 1
 
 
 # Pregame lobby

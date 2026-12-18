@@ -357,7 +357,7 @@ def test_fleet_status_lists_every_ship():
 	assert "Council chambers: Dione" in text
 	assert "resources: 8 food, 8 fuel" in text
 	assert "`0126` Jump Drive ❌" in text
-	galaxy.ships["0100"].stations["0126"].exhausted = True
+	galaxy.ships["0100"].stations["0126"].activated = True
 	assert "`0126` Jump Drive ✅" in fleet_status(galaxy)
 
 

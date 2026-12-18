@@ -153,6 +153,47 @@ def test_single_mode_is_automatic_and_alerts():
 # Repair, damage, riots
 
 
+def test_only_activating_a_station_counts_as_activating_it():
+	from adama.rules import jumps
+	from adama.status import start_of_turn_mark
+
+	g = galaxy()
+	aegis = g.ships["0100"]
+	drive = aegis.stations["0126"]
+	aegis.resources.fuel = aegis.resources.materials = 50
+	jumps.set_coords(aegis, "55555")
+	drive.damaged = True
+	st.repair(aegis, "0126", None, "Someone")
+	assert drive.exhausted and start_of_turn_mark(g, drive) == "❌"
+	with pytest.raises(GameError, match="hasn't been activated"):
+		jumps.start_jump(g, aegis)
+	# Control can ready it, or take that back.
+	st.set_exhausted(g, "0126", True)
+	assert start_of_turn_mark(g, drive) == "✅"
+	st.set_exhausted(g, "0126", False)
+	assert start_of_turn_mark(g, drive) == "❌"
+	st.activate(aegis, "0126", None, None, "Someone")
+	assert drive.activated and Station.from_dict("0126", drive.to_dict()).activated
+	# Games saved before this was recorded go by whether it's exhausted.
+	old = drive.to_dict()
+	del old["activated"]
+	assert Station.from_dict("0126", old).activated
+	# A reusable station is never exhausted: it goes by the units used on it.
+	bay = aegis.stations["0128"]
+	old = bay.to_dict()
+	del old["activated"]
+	assert not Station.from_dict("0128", old).activated
+	old["units_used_this_turn"] = ["0101"]
+	assert Station.from_dict("0128", old).activated
+	bay.activated = True
+	st.set_exhausted(g, "0128", False)
+	assert not bay.activated
+	jumps.start_jump(g, aegis)
+	g.end_turn_warned = True
+	turns.end_turn(g, Dice())
+	assert not drive.activated
+
+
 def test_repair():
 	aegis = galaxy().ships["0100"]
 	with pytest.raises(GameError, match="isn't damaged"):

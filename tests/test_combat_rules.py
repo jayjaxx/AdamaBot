@@ -304,7 +304,7 @@ def test_ship_editing():
 	aegis = g.ships[AEGIS]
 	jumps.set_coords(aegis, "55555")
 	aegis.resources.fuel = 99
-	aegis.stations["0126"].exhausted = True  # the Jump Drive has been activated
+	aegis.stations["0126"].activated = True  # the Jump Drive has been activated
 	jumps.start_jump(g, aegis)
 	notices = editing.destroy_ship(g, aegis)
 	assert aegis.destroyed and not aegis.jumping and not g.jumps
@@ -595,7 +595,7 @@ def test_forced_jumps_need_no_fuel_or_working_drive():
 	jumps.set_coords(aegis, "55555")
 	aegis.resources.fuel = 0
 	drive = next(s for s in aegis.stations.values() if s.name == jumps.JUMP_DRIVE)
-	drive.damaged, drive.exhausted = True, False
+	drive.damaged = True
 	with pytest.raises(GameError, match="activated"):
 		jumps.start_jump(g, aegis)
 	jump, notices = jumps.start_jump(g, aegis, force=True)

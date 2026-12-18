@@ -159,7 +159,7 @@ def ready_to_jump(g, ship_id: str = "0100"):
 	jumps.set_coords(ship, "55555")
 	for station in ship.stations.values():
 		if station.name == "Jump Drive":
-			station.exhausted = True
+			station.exhausted = station.activated = True
 	return ship
 
 

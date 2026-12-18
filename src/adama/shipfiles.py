@@ -114,6 +114,7 @@ SHIP_SCHEMA = {
 			"reusable": BOOL,
 			"startofturn": BOOL,
 			"exhausted": BOOL,
+			"activated": Optional(BOOL),
 			"damaged": BOOL,
 			"damaged_description": STR,
 			"alert_gm_on_use": BOOL,

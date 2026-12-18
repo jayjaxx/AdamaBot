@@ -15,6 +15,7 @@ from adama.rules.players import (
 )
 from adama.rules import prisoner_labour
 from adama.rules.stations import random_riot
+from adama.status import round_record
 
 RATION_MODIFIERS = {
 	"luxurious": 4,
@@ -245,6 +246,8 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 			)
 		)
 
+	galaxy.history.append(round_record(galaxy, f"Turn {galaxy.turn_number}"))
+	galaxy.turn_events.clear()
 	notices.append(
 		Notice(
 			BROADCAST,
@@ -255,7 +258,7 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 	galaxy.late_activations.clear()
 	for ship in galaxy.ships.values():
 		for station in ship.stations.values():
-			station.exhausted = False
+			station.exhausted = station.activated = False
 			station.units_used_this_turn.clear()
 			notices += _heal_patients(galaxy, ship, station)
 		ship.morale_roll_modifiers.temp = 0

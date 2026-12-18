@@ -251,6 +251,7 @@ def activate(
 	_gain(ship, gain)
 	if chosen and chosen.morale_modifier:
 		ship.morale_roll_modifiers.temp += chosen.morale_modifier
+	station.activated = True
 	if not station.reusable:
 		station.exhausted = True
 
@@ -529,5 +530,5 @@ def undamage(galaxy: Galaxy, station_id: str) -> list[Notice]:
 
 def set_exhausted(galaxy: Galaxy, station_id: str, exhausted: bool) -> Station:
 	_, station = find_station(galaxy, station_id)
-	station.exhausted = exhausted
+	station.exhausted = station.activated = exhausted
 	return station

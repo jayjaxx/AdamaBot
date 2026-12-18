@@ -117,6 +117,10 @@ def play(
 	alert = f"{mention(player)} (aboard the {where}) played {card_text(card)}"
 	if notes:
 		alert += f"\nNotes: {notes}"
+	galaxy.record(
+		f"{mention(player)} (aboard the {where}) played **{card.name}** `{card.id}`"
+		+ (f": {notes}" if notes else ".")
+	)
 	if not card.retained:
 		del player.action_cards[card.id]
 		result = "It has been used up."

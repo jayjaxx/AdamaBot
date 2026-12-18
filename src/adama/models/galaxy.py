@@ -87,6 +87,10 @@ class DiscordState:
 	pdas: dict[int, int] = field(default_factory=dict)
 	pda_categories: list[int] = field(default_factory=list)
 	fleet_status_message_ids: list[int] = field(default_factory=list)
+	# The fleet record posted at /endgame, which #fleet-status refreshes leave alone.
+	fleet_record_message_ids: list[int] = field(default_factory=list)
+	# How many of its messages have been posted.
+	fleet_record_posted: int = 0
 
 	def channels_deleted(self, ship_id: str) -> bool:
 		"""Whether the ship has no channels: /ship delete removed them (only its crew
@@ -107,6 +111,8 @@ class DiscordState:
 			"pdas": {str(user): channel for user, channel in self.pdas.items()},
 			"pda_categories": list(self.pda_categories),
 			"fleet_status_message_ids": list(self.fleet_status_message_ids),
+			"fleet_record_message_ids": list(self.fleet_record_message_ids),
+			"fleet_record_posted": self.fleet_record_posted,
 		}
 
 	@classmethod
@@ -124,6 +130,8 @@ class DiscordState:
 			pdas={int(user): channel for user, channel in data["pdas"].items()},
 			pda_categories=list(data["pda_categories"]),
 			fleet_status_message_ids=list(data["fleet_status_message_ids"]),
+			fleet_record_message_ids=list(data.get("fleet_record_message_ids", [])),
+			fleet_record_posted=data.get("fleet_record_posted", 0),
 		)
 
 
@@ -152,6 +160,10 @@ class Galaxy:
 	lobby_wolves: set[int] = field(default_factory=set)
 	# Prisoner Labour card ID -> the station it worked this turn. Cleared at /endturn.
 	prisoner_labour: dict[str, str] = field(default_factory=dict)
+	# The fleet record, posted to #fleet-status at /endgame: one entry per finished turn
+	# (see status.round_record), and what happened so far this turn.
+	history: list[str] = field(default_factory=list)
+	turn_events: list[str] = field(default_factory=list)
 
 	coordinates: dict[str, Coordinates] = field(default_factory=dict)
 	ships: dict[str, Ship] = field(default_factory=dict)
@@ -169,6 +181,11 @@ class Galaxy:
 	@property
 	def started(self) -> bool:
 		return self.state == STATE_IN_PROGRESS
+
+	def record(self, event: str) -> None:
+		"""Notes something for this turn's entry in the fleet record."""
+		if self.started:
+			self.turn_events.append(event)
 
 	def get_or_create_coordinates(self, coordinates: str) -> Coordinates:
 		if coordinates not in self.coordinates:
@@ -294,6 +311,8 @@ class Galaxy:
 			"late_activations": sorted(self.late_activations),
 			"lobby_wolves": sorted(self.lobby_wolves),
 			"prisoner_labour": dict(self.prisoner_labour),
+			"history": list(self.history),
+			"turn_events": list(self.turn_events),
 			"coordinates": {
 				c: coords.to_dict() for c, coords in self.coordinates.items()
 			},
@@ -325,6 +344,8 @@ class Galaxy:
 			late_activations=set(data.get("late_activations", [])),
 			lobby_wolves=set(data.get("lobby_wolves", [])),
 			prisoner_labour=dict(data.get("prisoner_labour", {})),
+			history=list(data.get("history", [])),
+			turn_events=list(data.get("turn_events", [])),
 			coordinates={
 				c: Coordinates.from_dict(c, coords)
 				for c, coords in data["coordinates"].items()

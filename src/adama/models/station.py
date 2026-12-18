@@ -58,6 +58,9 @@ class Station(Renamable):
 	reusable: bool = False
 	startofturn: bool = False
 	exhausted: bool = False
+	# Set by /activate (or control's /exhauststation) until /endturn. Not the same as
+	# exhausted: repairs and dispersals exhaust a station too.
+	activated: bool = False
 	damaged: bool = False
 	damaged_description: str = ""
 	alert_gm_on_use: bool = False
@@ -81,6 +84,7 @@ class Station(Renamable):
 			"reusable": self.reusable,
 			"startofturn": self.startofturn,
 			"exhausted": self.exhausted,
+			"activated": self.activated,
 			"damaged": self.damaged,
 			"damaged_description": self.damaged_description,
 			"alert_gm_on_use": self.alert_gm_on_use,
@@ -112,6 +116,13 @@ class Station(Renamable):
 			reusable=data["reusable"],
 			startofturn=data["startofturn"],
 			exhausted=data["exhausted"],
+			# Games saved before the field existed: an exhausted station, or a reusable
+			# one with units used this turn, was (most likely) activated.
+			activated=data.get(
+				"activated",
+				data["exhausted"]
+				or (data["reusable"] and bool(data["units_used_this_turn"])),
+			),
 			damaged=data["damaged"],
 			damaged_description=data["damaged_description"],
 			alert_gm_on_use=data["alert_gm_on_use"],

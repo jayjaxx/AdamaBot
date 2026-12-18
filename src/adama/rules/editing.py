@@ -201,6 +201,7 @@ def duplicate_station(galaxy: Galaxy, station_id: str, ship: Ship) -> str:
 		id=_new_id(galaxy, ids.STATION, ship),
 		damaged=False,
 		exhausted=False,
+		activated=False,
 		riot=False,
 		units_used_this_turn=[],
 		patients=[],

@@ -468,7 +468,10 @@ class ShipCommands(commands.Cog):
 				)
 				if card:
 					labour_rules.put_to_work(
-						galaxy, card, st_rules.station_on(ship, station)
+						galaxy,
+						card,
+						st_rules.station_on(ship, station),
+						i.user.mention,
 					)
 				await self.finish(i, galaxy, notices, "Activated.")
 
@@ -516,7 +519,10 @@ class ShipCommands(commands.Cog):
 				)
 				if card:
 					labour_rules.put_to_work(
-						galaxy, card, st_rules.station_on(ship, station)
+						galaxy,
+						card,
+						st_rules.station_on(ship, station),
+						i.user.mention,
 					)
 				await self.finish(i, galaxy, notices, "Repaired.")
 

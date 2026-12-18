@@ -23,7 +23,7 @@ from adama.rules.combat import end_lockdown
 from adama.rules.shuttles import drop_stale_countdowns
 from adama.rules.players import LobbyMember, start_game
 from adama.shipfiles import ShipFile, validate_ship_files
-from adama.status import location_name, ship_summary
+from adama.status import location_name, round_record, ship_summary
 
 logger = logging.getLogger()
 
@@ -573,6 +573,7 @@ class GameCommands(commands.Cog):
 			if galaxy.state == STATE_ENDED:
 				# Already over: finish opening any channels Discord refused last time.
 				failed = await ops.open_to_everyone(guild, galaxy)
+				await self.post_fleet_record(guild, galaxy)
 				await reply(interaction, _opened(failed), ephemeral=True)
 				return
 			await ops.delete_start_message(guild, galaxy)
@@ -594,18 +595,37 @@ class GameCommands(commands.Cog):
 			galaxy.launches.clear()
 			galaxy.jumps.clear()
 			drop_stale_countdowns(galaxy)  # clears the launching and jumping flags
+			# A turn with nothing in it just repeats the last /endturn's snapshot.
+			if galaxy.turn_events or not galaxy.history:
+				galaxy.history.append(
+					round_record(
+						galaxy,
+						f"Turn {galaxy.turn_number} (unfinished: the game ended)",
+					)
+				)
+				galaxy.turn_events.clear()
 			galaxy.state = STATE_ENDED
 			self.galaxies.save(galaxy)
 			await ops.delete_channels(guild, deleted)
 			failed = await ops.open_to_everyone(guild, galaxy)
 			await ops.announce_everywhere(guild, galaxy, ops.GAME_OVER)
+			ops.cancel_fleet_status_refresh(guild)
 			await ops.refresh_fleet_status(guild, galaxy)
+			await self.post_fleet_record(guild, galaxy)
 		await reply(
 			interaction,
 			"The game has ended: only /status and /control work. "
 			"/startinitialization can be run again. " + _opened(failed),
 			ephemeral=True,
 		)
+
+	async def post_fleet_record(self, guild: discord.Guild, galaxy: Galaxy) -> None:
+		"""Saves as it goes, so running /endgame again only posts what's missing."""
+		ops.cancel_fleet_status_refresh(guild)
+		try:
+			await ops.post_fleet_record(guild, galaxy)
+		finally:
+			self.galaxies.save(galaxy)
 
 	# Server preparation: the permanent channels (including #starting-games, where
 	# /startinitialization is run) must exist before any game can start.

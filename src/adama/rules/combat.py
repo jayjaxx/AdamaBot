@@ -162,6 +162,7 @@ def lockdown(
 		raise GameError(f"The {commanding.name} has been destroyed.")
 	coords.locked_down = True
 	coords.commanding_ship = commanding.id
+	galaxy.record(f"Lockdown at {coordinates}, commanded by the {commanding.name}.")
 	change = CombatChange()
 	for ship in ships:
 		change.notices.extend(
@@ -224,6 +225,7 @@ def end_lockdown(galaxy: Galaxy, coordinates: str | None) -> CombatChange:
 	change = CombatChange()
 	for coords in ended:
 		coords.locked_down = False
+		galaxy.record(f"The lockdown at {coords.coordinates} ended.")
 		for channel_id in (
 			coords.combat_text_channel_id,
 			coords.combat_voice_channel_id,

@@ -41,8 +41,11 @@ def held_card(galaxy: Galaxy, player: Player | None, card_id: str) -> ActionCard
 	return card
 
 
-def put_to_work(galaxy: Galaxy, card: ActionCard, station: Station) -> None:
+def put_to_work(
+	galaxy: Galaxy, card: ActionCard, station: Station, by: str = "Someone"
+) -> None:
 	card.exhausted = True
+	galaxy.record(f"{by} used {label(card)} on `{station.id}` {station.name}.")
 	galaxy.prisoner_labour[card.id] = station.id
 
 

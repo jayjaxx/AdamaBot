@@ -73,7 +73,7 @@ All 11 files use exactly the same keys in the same order. A trimmed example:
         "usable": true,          // false = can't be activated (Hull Plating, Storage, Bridge...)
         "reusable": false,       // true = can be activated many times per turn (Hangar Bay)
         "startofturn": true,     // remind the bridge at turn start; not enforced
-        "exhausted": false, "damaged": false, "damaged_description": "",
+        "exhausted": false, "activated": false, "damaged": false, "damaged_description": "",
         "alert_gm_on_use": false, "alert_gm_on_damage": false,
         "riot": false,
         "input":  { "food":0,"fuel":0,"materials":0,"ore":0,"water":0, "crew_keyword":"team", "crew_amount":1 },

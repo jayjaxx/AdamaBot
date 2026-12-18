@@ -104,7 +104,7 @@ def start_jump(
 		drives = [s for s in ship.stations.values() if s.has_rules_of(JUMP_DRIVE)]
 		if not drives:
 			raise GameError(f"The {ship.name} has no Jump Drive.")
-		if not any(s.exhausted for s in drives):
+		if not any(s.activated for s in drives):
 			raise GameError(f"The {drives[0].name} hasn't been activated this turn.")
 	if ship.isolated:
 		raise GameError(f"{sentence(isolation(ship.name))} Until then it can't jump.")

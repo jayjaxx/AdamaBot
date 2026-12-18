@@ -3,7 +3,7 @@
 from adama.models.action_card import ActionCard
 from adama.models.galaxy import Galaxy
 from adama.models.player import Player
-from adama.models.resources import ResourcesContainer
+from adama.models.resources import ResourcesContainer, StationCost
 from adama.models.ship import Ship
 from adama.models.shuttle import Shuttle
 from adama.models.station import Station
@@ -23,6 +23,25 @@ def format_resources(resources: ResourcesContainer) -> str:
 
 def _crew(keyword: str, amount: int) -> str:
 	return f"{amount}× {keyword}" if amount else ""
+
+
+def _cost(cost: StationCost) -> str:
+	crew = _crew(cost.crew_keyword, cost.crew_amount)
+	return ", ".join(
+		[*([crew] if crew else []), *(f"{a} {r}" for r, a in cost.nonzero().items())]
+	)
+
+
+def station_details(station: Station, start_mark: str = "") -> str:
+	"""/status for one station: its line in the bridge status, plus what it does, what
+	damage does to it and what it costs to repair."""
+	lines = [format_station(station, start_mark)]
+	if station.description:
+		lines.append(f"  does: {station.description}")
+	if station.damaged_description and not station.damaged:
+		lines.append(f"  if damaged: {station.damaged_description}")
+	lines.append(f"  repair: {_cost(station.repair_cost) or 'free'}")
+	return "\n".join(lines)
 
 
 def format_station(station: Station, start_mark: str = "") -> str:
@@ -69,6 +88,8 @@ def format_station(station: Station, start_mark: str = "") -> str:
 			line += (
 				f"\n  in: {cost or 'nothing'} | out: {format_resources(station.output)}"
 			)
+	if station.damaged and station.damaged_description:
+		line += f"\n  damage effect: {station.damaged_description}"
 	return line
 
 
@@ -258,22 +279,29 @@ def fleet_list(galaxy: Galaxy, coordinates: str) -> str:
 	return "\n".join(lines)
 
 
-def activated_this_turn(station: Station) -> bool:
-	"""Activating exhausts a station until /endturn; a reusable one (Hangar Bay) isn't
-	exhausted, but the crew it used are recorded on it."""
-	return station.exhausted or bool(station.units_used_this_turn)
-
-
 def start_of_turn_mark(galaxy: Galaxy, station: Station) -> str:
 	"""✅ activated, ⏳ activated late (during a lockdown), ❌ not yet."""
 	if station.id in galaxy.late_activations:
 		return "⏳"
-	return "✅" if activated_this_turn(station) else "❌"
+	return "✅" if station.activated else "❌"
 
 
 def fleet_status(galaxy: Galaxy) -> str:
 	"""The summary kept up to date in #fleet-status."""
-	lines = [f"# Fleet status — {galaxy.state}, turn {galaxy.turn_number}"]
+	return (
+		f"# Fleet status — {galaxy.state}, turn {galaxy.turn_number}\n"
+		+ _fleet_overview(galaxy)
+	)
+
+
+def round_record(galaxy: Galaxy, title: str) -> str:
+	"""One turn's entry in the fleet record: the fleet as it stood, and what happened."""
+	events = [f"- {event}" for event in galaxy.turn_events] or ["none"]
+	return "\n".join([f"# {title}", _fleet_overview(galaxy), "\n**Events**", *events])
+
+
+def _fleet_overview(galaxy: Galaxy) -> str:
+	lines: list[str] = []
 	lines.append(
 		f"Fleet morale roll modifiers: {galaxy.fleet_temp_morale_roll_modifier:+d} temp, "
 		f"{galaxy.fleet_perm_morale_roll_modifier:+d} perm"
