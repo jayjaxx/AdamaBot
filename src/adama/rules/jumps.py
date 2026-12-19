@@ -380,3 +380,54 @@ def unisolate(ship: Ship) -> None:
 	if not ship.isolated:
 		raise GameError(f"The {ship.name} isn't isolated.")
 	ship.isolated = False
+
+
+ALL_SHIPS = "all"
+
+
+def isolation_targets(galaxy: Galaxy, target: str) -> tuple[list[Ship], str]:
+	"""/isolate and /unisolate: one ship by name, every ship ("all"), or every ship at
+	some coordinates. Destroyed ships are left out of the last two. Returns the ships
+	and how to describe the target."""
+	target = target.strip()
+	if target.casefold() == ALL_SHIPS:
+		ships = [s for s in galaxy.ships.values() if not s.destroyed]
+		if not ships:
+			raise GameError("There are no ships.")
+		return ships, "every ship"
+	if is_coordinates(target):
+		ships = galaxy.ships_at(target)
+		if not ships:
+			raise GameError(f"There are no ships at {target}.")
+		return ships, f"every ship at {target}"
+	ship = galaxy.ship_by_name(target)
+	if ship is None:
+		raise GameError(
+			f'There is no ship named "{target}". Give a ship, "all" or 5-digit '
+			"coordinates."
+		)
+	return [ship], f"the {ship.name}"
+
+
+def set_isolated(
+	galaxy: Galaxy, ships: list[Ship], isolated: bool
+) -> tuple[list[Notice], list[Ship]]:
+	"""Isolates or unisolates the ships, skipping any that already are. Returns the
+	notices and the ships changed."""
+	changed = [s for s in ships if s.isolated != isolated]
+	if not changed:
+		if len(ships) == 1:
+			state = "already isolated" if isolated else "isn't isolated"
+			raise GameError(f"The {ships[0].name} {state}.")
+		raise GameError(
+			"Those ships are all already isolated."
+			if isolated
+			else "None of those ships is isolated."
+		)
+	notices: list[Notice] = []
+	for ship in changed:
+		if isolated:
+			notices += isolate(galaxy, ship)
+		else:
+			unisolate(ship)
+	return notices, changed

@@ -646,3 +646,41 @@ def test_ships_never_jump_to_where_they_are():
 	aegis.next_coordinates = aegis.coordinates
 	with pytest.raises(GameError, match="already at"):
 		jumps.start_jump(g, aegis, force=True)
+
+
+def test_isolating_every_ship_or_every_ship_at_coordinates():
+	def ids(ships):
+		return {s.id for s in ships}
+
+	g = galaxy()
+	ships = [s for s in g.ships.values() if not s.destroyed]
+	assert len(ships) > 2
+	aegis = g.ships["0100"]
+	others = [s for s in ships if s is not aegis]
+	others[0].coordinates = aegis.coordinates
+	for s in others[1:]:
+		s.coordinates = "99999" if s.coordinates == aegis.coordinates else s.coordinates
+	here, described = jumps.isolation_targets(g, aegis.coordinates)
+	assert ids(here) == {aegis.id, others[0].id}
+	assert described == f"every ship at {aegis.coordinates}"
+	jumps.isolate(g, aegis)
+	_, changed = jumps.set_isolated(g, here, True)  # the Aegis already was
+	assert changed == [others[0]] and aegis.isolated and others[0].isolated
+	with pytest.raises(GameError, match="all already isolated"):
+		jumps.set_isolated(g, here, True)
+	everyone, described = jumps.isolation_targets(g, " ALL ")
+	assert described == "every ship" and ids(everyone) == ids(ships)
+	jumps.set_isolated(g, everyone, True)
+	assert all(s.isolated for s in ships)
+	_, changed = jumps.set_isolated(g, everyone, False)
+	assert ids(changed) == ids(ships) and not any(s.isolated for s in ships)
+	with pytest.raises(GameError, match="None of those ships is isolated"):
+		jumps.set_isolated(g, everyone, False)
+	# One ship still works as before; unknown targets and empty coordinates are refused.
+	assert jumps.isolation_targets(g, "Aegis") == ([aegis], "the Aegis")
+	with pytest.raises(GameError, match="isn't isolated"):
+		jumps.set_isolated(g, [aegis], False)
+	with pytest.raises(GameError, match="no ships at 00001"):
+		jumps.isolation_targets(g, "00001")
+	with pytest.raises(GameError, match='no ship named "Nowhere"'):
+		jumps.isolation_targets(g, "Nowhere")

@@ -469,45 +469,71 @@ class TravelCommands(commands.Cog):
 
 	# Isolation
 
-	@app_commands.command(
-		name="isolate",
-		description="Stop all travel, launches and jumps to and from a ship",
-		extras=GM,
-	)
-	@app_commands.autocomplete(ship_name=ship_autocomplete)
-	@control_only()
-	async def isolate(self, interaction: discord.Interaction, ship_name: str):
-		assert interaction.guild is not None
-		async with self.galaxies.lock(interaction.guild.id):
-			galaxy = self.galaxy(interaction)
-			ship = ship_named(galaxy, ship_name)
-			notices = jump_rules.isolate(galaxy, ship)
-			await self.finish(
-				interaction,
-				galaxy,
-				notices,
-				f"The {ship.name} is isolated.",
-				fleet=True,
-			)
+	async def isolation_autocomplete(
+		self, interaction: discord.Interaction, current: str
+	):
+		galaxy = self.galaxy(interaction)
+		at = sorted({s.coordinates for s in galaxy.ships.values() if not s.destroyed})
+		values = [
+			("All ships", jump_rules.ALL_SHIPS),
+			*[
+				(f"{c} ({', '.join(s.name for s in galaxy.ships_at(c))})", c)
+				for c in at
+			],
+			*[(s.name, s.name) for s in galaxy.ships.values()],
+		]
+		return choices(values, current)
 
 	@app_commands.command(
-		name="unisolate", description="Lift a ship's isolation", extras=GM
+		name="isolate",
+		description="Stop all travel, launches and jumps to and from a ship, every ship or coordinates",
+		extras=GM,
 	)
-	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@app_commands.describe(
+		target='A ship, "all" for every ship, or coordinates for every ship there'
+	)
+	@app_commands.autocomplete(target=isolation_autocomplete)
 	@control_only()
-	async def unisolate(self, interaction: discord.Interaction, ship_name: str):
+	async def isolate(self, interaction: discord.Interaction, target: str):
+		await self.set_isolated(interaction, target, True)
+
+	@app_commands.command(
+		name="unisolate",
+		description="Lift the isolation of a ship, every ship or every ship at coordinates",
+		extras=GM,
+	)
+	@app_commands.describe(
+		target='A ship, "all" for every ship, or coordinates for every ship there'
+	)
+	@app_commands.autocomplete(target=isolation_autocomplete)
+	@control_only()
+	async def unisolate(self, interaction: discord.Interaction, target: str):
+		await self.set_isolated(interaction, target, False)
+
+	async def set_isolated(
+		self, interaction: discord.Interaction, target: str, isolated: bool
+	) -> None:
 		assert interaction.guild is not None
 		async with self.galaxies.lock(interaction.guild.id):
 			galaxy = self.galaxy(interaction)
-			ship = ship_named(galaxy, ship_name)
-			jump_rules.unisolate(ship)
-			await self.finish(
-				interaction,
-				galaxy,
-				[],
-				f"The {ship.name} is no longer isolated.",
-				fleet=True,
-			)
+			ships, described = jump_rules.isolation_targets(galaxy, target)
+			notices, changed = jump_rules.set_isolated(galaxy, ships, isolated)
+			state = "isolated" if isolated else "no longer isolated"
+			if len(ships) == 1:
+				text = f"The {changed[0].name} is {state}."
+			else:
+				text = f"{described[0].upper()}{described[1:]} is {state}: " + (
+					", ".join(s.name for s in changed)
+				)
+				if len(changed) < len(ships):
+					text += (
+						" (the rest already were)."
+						if isolated
+						else " (the rest weren't isolated)."
+					)
+				else:
+					text += "."
+			await self.finish(interaction, galaxy, notices, text, fleet=True)
 
 
 async def setup(bot: AdamaBot):
