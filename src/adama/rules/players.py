@@ -131,6 +131,7 @@ def start_game(
 			id=ids.next_player_id(galaxy),
 			discord_user_id=member.user_id,
 			crew_affiliations=crews,
+			pregame_ships=list(crews),
 			location=crews[0] if crews else "",
 			president=roles.PRESIDENT in member.role_names,
 			councillor=roles.COUNCILLOR in member.role_names,

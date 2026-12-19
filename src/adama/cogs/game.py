@@ -552,8 +552,10 @@ class GameCommands(commands.Cog):
 			f"The game has started with {len(players)} players. "
 			f"{len(left_out)} lobby members had no game role and were left out."
 			+ (
-				f" Discord wouldn't make {', '.join(f'#{n}' for n in still_open)} "
-				"read-only: change it by hand."
+				f" Discord wouldn't take the crew roles off "
+				f"{', '.join(f'#{n}' for n in still_open)}, so their crews can still "
+				"post there and anyone who joins those crews can see them: remove the "
+				"crew role from each channel's permissions by hand."
 				if still_open
 				else ""
 			),

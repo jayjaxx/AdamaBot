@@ -395,17 +395,18 @@ class Archive:
 					return True
 		return False
 
-	async def _category(self) -> discord.CategoryChannel:
+	async def category(self) -> discord.CategoryChannel:
+		"""An archive category with room for one more channel."""
 		category = next((c for c, room in self._room.items() if room > 0), None)
 		if category is None:
 			category = await self.guild.create_category(
-				ch.ARCHIVE_CATEGORY, overwrites=self._admins_only()
+				ch.ARCHIVE_CATEGORY, overwrites=self.admins_only()
 			)
 			self._room[category] = ch.CATEGORY_CHANNEL_LIMIT
 		self._room[category] -= 1
 		return category
 
-	def _admins_only(self) -> dict[Any, discord.PermissionOverwrite]:
+	def admins_only(self) -> dict[Any, discord.PermissionOverwrite]:
 		# Administrators see every channel, whatever its permissions.
 		return {
 			self.guild.default_role: discord.PermissionOverwrite(view_channel=False)
@@ -420,8 +421,8 @@ class Archive:
 		date = f"-{discord.utils.utcnow():%Y-%m-%d}"
 		name = channel.name[: ch.MAX_CHANNEL_NAME - len(date)] + date
 		await channel.edit(
-			category=await self._category(),
-			overwrites=self._admins_only(),
+			category=await self.category(),
+			overwrites=self.admins_only(),
 			reason="ADAMA: archived by /startinitialization safemode",
 		)
 		# It's archived now: nothing below may fail, or the caller wouldn't know.
@@ -526,8 +527,10 @@ def _pregame_crew_overwrite(*, post: bool) -> discord.PermissionOverwrite:
 
 
 async def close_ship_pregame(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
-	"""/startgame: makes every ship's pregame channel read-only for its crew. Returns
-	the names of the channels Discord wouldn't change."""
+	"""/startgame: takes every ship's crew role off its pregame channel, so joining a
+	crew later never shows it. Players are given their own pregame channels, read-only,
+	from `player.pregame_ships` (see access.py). Returns the names of the channels
+	Discord wouldn't change."""
 	failed: list[str] = []
 
 	async def close(created: dict[str, int]) -> None:
@@ -538,12 +541,13 @@ async def close_ship_pregame(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
 			return
 		try:
 			await _retry_server_errors(
-				lambda: channel.set_permissions(
-					role, overwrite=_pregame_crew_overwrite(post=False)
-				)
+				lambda: channel.set_permissions(role, overwrite=None)
 			)
 		except discord.HTTPException:
-			logger.warning("Could not make #%s read-only", channel.name)
+			logger.warning(
+				"Could not take the crew role off #%s: its crew can still post there",
+				channel.name,
+			)
 			failed.append(channel.name)
 
 	await asyncio.gather(*(close(c) for c in galaxy.discord.ship_channels.values()))
@@ -675,12 +679,22 @@ async def create_ship_channels(
 	}
 	created: dict[str, int] = {}
 	category: discord.CategoryChannel | None = None
+	# Kept by /ship delete, so /ship restore puts it back rather than making another.
+	kept = guild.get_channel(
+		galaxy.discord.ship_channels.get(ship.id, {}).get(ch.SHIP_PREGAME, 0)
+	)
 	adopted = (
 		None
 		if galaxy.started or not adopt_pregame
 		else _most_recent(stray_ship_pregames(guild, galaxy, ship.name))
 	)
 	for kind, (channel_type, name) in ch.ship_channel_names(ship.name).items():
+		if kind == ch.SHIP_PREGAME and isinstance(kept, discord.TextChannel):
+			await kept.edit(
+				category=category, reason=f"ADAMA: {ship.name}'s channels restored"
+			)
+			created[kind] = kept.id
+			continue
 		if kind == ch.SHIP_PREGAME and galaxy.started:
 			continue  # only for planning before the game
 		if kind == ch.SHIP_PREGAME and adopted is not None:
@@ -815,9 +829,18 @@ async def delete_ship_channels(
 	for kind, channel_id in list(created.items()):
 		if kind in (ch.SHIP_CATEGORY, ch.SHIP_ROLE):
 			continue
+		channel = guild.get_channel(channel_id)
+		if kind == ch.SHIP_PREGAME and channel is not None and is_archived(channel):
+			# Kept by /ship delete: nothing deletes archived channels, so it stays
+			# there for the server's admins only, like everything else archived.
+			await channel.edit(
+				overwrites=Archive(guild).admins_only(),
+				reason="ADAMA: archived pregame channel of a deleted ship",
+			)
+			del created[kind]
+			continue
 		if kind == ch.SHIP_PREGAME and keep_pregame:
 			continue
-		channel = guild.get_channel(channel_id)
 		if channel is not None:
 			await _remove(channel, archive, "ADAMA: removing ship")
 		# Forget each as it goes, in case a later one fails.
@@ -836,12 +859,26 @@ async def remove_ship_channels(
 	guild: discord.Guild, galaxy: Galaxy, ship_id: str
 ) -> None:
 	"""/ship delete: deletes the ship's category, channels and VCs but keeps its crew
-	role (and its record), so /ship restore can bring the channels back."""
-	role_id = galaxy.discord.ship_channels.get(ship_id, {}).get(ch.SHIP_ROLE)
-	await delete_ship_channels(guild, galaxy, ship_id, delete_role=False)
-	galaxy.discord.ship_channels[ship_id] = (
-		{ch.SHIP_ROLE: role_id} if role_id is not None else {}
+	role (and its record), so /ship restore can bring the channels back. Its pregame
+	channel is kept too, moved to the archive category, so its players can still read
+	it."""
+	created = galaxy.discord.ship_channels.get(ship_id, {})
+	kept = {
+		kind: created[kind]
+		for kind in (ch.SHIP_ROLE, ch.SHIP_PREGAME)
+		if kind in created
+	}
+	await delete_ship_channels(
+		guild, galaxy, ship_id, delete_role=False, keep_pregame=True
 	)
+	galaxy.discord.ship_channels[ship_id] = kept
+	pregame = guild.get_channel(kept.get(ch.SHIP_PREGAME, 0))
+	if isinstance(pregame, discord.TextChannel) and not is_archived(pregame):
+		# Its own permissions stay, so its players can still read it there.
+		await pregame.edit(
+			category=await Archive(guild).category(),
+			reason="ADAMA: /ship delete keeps the pregame channel",
+		)
 
 
 async def strip_member_overwrites(channel: GuildChannel) -> None:
@@ -1499,10 +1536,20 @@ def _to_overwrite(
 		return discord.PermissionOverwrite(
 			view_channel=True, connect=access.connect, speak=access.speak
 		)
+	if access.send:
+		return discord.PermissionOverwrite(
+			view_channel=True,
+			send_messages=True,
+			read_message_history=access.history,
+		)
+	# Read-only means no threads either, which the server's own permissions may allow.
 	return discord.PermissionOverwrite(
 		view_channel=True,
-		send_messages=access.send,
+		send_messages=False,
 		read_message_history=access.history,
+		send_messages_in_threads=False,
+		create_public_threads=False,
+		create_private_threads=False,
 	)
 
 

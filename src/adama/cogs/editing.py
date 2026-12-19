@@ -511,7 +511,7 @@ class EditingCommands(commands.Cog):
 
 	@ship.command(
 		name="delete",
-		description="Delete a destroyed ship's channels and VCs for good (its crew role stays)",
+		description="Delete a destroyed ship's channels and VCs (its crew role and pregame channel stay)",
 	)
 	@app_commands.autocomplete(ship_name=ship_autocomplete)
 	@control_only()
@@ -525,7 +525,8 @@ class EditingCommands(commands.Cog):
 				raise UserError(f"The {target.name}'s channels are already deleted.")
 			editing.check_channels_deletable(galaxy, target)
 			created = galaxy.discord.ship_channels.get(target.id, {})
-			if interaction.channel_id in created.values():
+			deleted = {k: id for k, id in created.items() if k != ch.SHIP_PREGAME}
+			if interaction.channel_id in deleted.values():
 				# The confirmation would go to a channel that no longer exists.
 				raise UserError(
 					f"Run this outside the {target.name}'s channels, e.g. in "
@@ -537,8 +538,8 @@ class EditingCommands(commands.Cog):
 				interaction,
 				galaxy,
 				[],
-				f"Deleted the {target.name}'s channels. /ship restore brings back "
-				"empty ones.",
+				f"Deleted the {target.name}'s channels, apart from its pregame channel. "
+				"/ship restore brings back empty ones.",
 			)
 
 	@ship.command(

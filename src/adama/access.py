@@ -74,6 +74,12 @@ def player_access(galaxy: Galaxy, player: Player) -> dict[int, Access]:
 	"""Channel ID -> access for every managed channel the player may use. Channels left
 	out are hidden from them. PDAs are handled separately."""
 	access: dict[int, Access] = {}
+	# Their own pregame channels, to read back what they planned: always, dead or
+	# in the brig, wherever they are and whatever crews they join or leave.
+	for ship_id in player.pregame_ships:
+		pregame = galaxy.discord.ship_channels.get(ship_id, {}).get(ch.SHIP_PREGAME)
+		if pregame is not None:
+			access[pregame] = READ_ONLY
 	if player.dead:
 		return access
 	static = galaxy.discord.channels

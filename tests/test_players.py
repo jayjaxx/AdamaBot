@@ -262,8 +262,23 @@ def test_brigged_and_dead_players():
 	access = player_access(galaxy, player)
 	assert access[static(galaxy, ch.BRIG)] == POST
 	assert channel(galaxy, "0100", ch.SHIP_HANGAR) not in access
+	pregame = channel(galaxy, "0100", ch.SHIP_PREGAME)
+	assert access[pregame] == READ_ONLY  # their own pregame channel stays
 	player.dead = True
-	assert player_access(galaxy, player) == {}
+	assert player_access(galaxy, player) == {pregame: READ_ONLY}
+
+
+def test_pregame_channels_are_the_crews_had_at_startgame():
+	galaxy, [player] = started(member(1, "Aegis Crew"))
+	assert player.pregame_ships == ["0100"]
+	aegis, lucas = (
+		channel(galaxy, "0100", ch.SHIP_PREGAME),
+		channel(galaxy, "0600", ch.SHIP_PREGAME),
+	)
+	# Moving, leaving the Aegis' crew and joining the Lucas' changes nothing.
+	player.crew_affiliations, player.location = ["0600"], "0600"
+	access = player_access(galaxy, player)
+	assert access[aegis] == READ_ONLY and lucas not in access
 
 
 def test_combat_channels_per_coordinates():
@@ -420,9 +435,8 @@ def test_ship_pregame_opens_by_role_and_closes_at_startgame(monkeypatch):
 	assert not any(guild.crew in c.overwrites for c in others)
 
 	assert asyncio.run(ops.close_ship_pregame(guild, g)) == []
-	crew = pregame.overwrites[guild.crew]
-	assert crew.view_channel and crew.read_message_history
-	assert crew.send_messages is False and crew.send_messages_in_threads is False
+	# The role no longer shows it: players get their own channels from player_access.
+	assert pregame.overwrites[guild.crew] is None
 	assert pregame.overwrites[guild.control].send_messages
 
 
@@ -1919,3 +1933,53 @@ def test_control_notes_becomes_a_forum_or_stays_text(monkeypatch):
 		assert tries == ["control-notes"]
 		assert g.discord.channels[ch.CONTROL_NOTES] == (71 if forums else 70)
 		assert not old.deleted
+
+
+def test_ship_delete_keeps_the_pregame_channel_and_restore_reuses_it(monkeypatch):
+	guild, g, made = _ship_channels(monkeypatch, "initializing")
+	pregame = _text_channel(made.id, made.name)  # a real text channel, as Discord's
+	guild.made[made.id] = pregame
+	guild.categories = []
+
+	async def create_category(name, *, overwrites):
+		category = _Category(900 + len(guild.categories), name, overwrites)
+		guild.categories.append(category)
+		return category
+
+	guild.create_category = create_category
+	g.state = "in progress"
+	old = dict(g.discord.ship_channels["0100"])
+	pregame.overwrites = {guild.default_role: "hidden", "player": "read"}
+	asyncio.run(ops.remove_ship_channels(guild, g, "0100"))
+	assert not pregame.deleted
+	# Moved to the archive with its own permissions, so its players still read it.
+	assert pregame.category.name == ch.ARCHIVE_CATEGORY
+	assert pregame.overwrites["player"] == "read"
+	assert all(
+		guild.made[id].deleted
+		for kind, id in old.items()
+		if kind not in (ch.SHIP_PREGAME, ch.SHIP_ROLE)
+	)
+	assert g.discord.ship_channels["0100"] == {
+		ch.SHIP_ROLE: old[ch.SHIP_ROLE],
+		ch.SHIP_PREGAME: pregame.id,
+	}
+	assert g.discord.channels_deleted("0100")
+	asyncio.run(
+		ops.create_ship_channels(
+			guild, g, g.ships["0100"], guild.control, old[ch.SHIP_ROLE]
+		)
+	)
+	restored = g.discord.ship_channels["0100"]
+	assert restored[ch.SHIP_PREGAME] == pregame.id
+	assert pregame.category is guild.made[restored[ch.SHIP_CATEGORY]]
+	assert sum("pregame" in c.name for c in guild.made.values()) == 1
+
+	# Deleted again, then a new game: the archived channel is never deleted, but
+	# becomes admins-only like everything else in the archive.
+	asyncio.run(ops.remove_ship_channels(guild, g, "0100"))
+	assert pregame.category.name == ch.ARCHIVE_CATEGORY
+	asyncio.run(ops.delete_ship_channels(guild, g, "0100", delete_role=False))
+	assert not pregame.deleted and "player" not in pregame.overwrites
+	assert pregame.overwrites[guild.default_role].view_channel is False
+	assert "0100" not in g.discord.ship_channels

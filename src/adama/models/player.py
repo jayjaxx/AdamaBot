@@ -21,6 +21,9 @@ class Player:
 	pda_channel_id: int | None = None
 
 	crew_affiliations: list[str] = field(default_factory=list)
+	# The crews they had at /startgame: they can always read those ships' pregame
+	# channels (whatever happens to them), and never any other.
+	pregame_ships: list[str] = field(default_factory=list)
 	location: str = LOCATION_NONE
 	combat_origin_ship: str | None = None
 	# Where they are fighting: their origin ship may jump away mid-combat.
@@ -52,6 +55,7 @@ class Player:
 			"discord_user_id": self.discord_user_id,
 			"pda_channel_id": self.pda_channel_id,
 			"crew_affiliations": list(self.crew_affiliations),
+			"pregame_ships": list(self.pregame_ships),
 			"location": self.location,
 			"combat_origin_ship": self.combat_origin_ship,
 			"combat_coordinates": self.combat_coordinates,
@@ -80,6 +84,7 @@ class Player:
 			discord_user_id=data["discord_user_id"],
 			pda_channel_id=data["pda_channel_id"],
 			crew_affiliations=list(data["crew_affiliations"]),
+			pregame_ships=list(data.get("pregame_ships", [])),
 			location=data["location"],
 			combat_origin_ship=data["combat_origin_ship"],
 			combat_coordinates=data.get("combat_coordinates"),
