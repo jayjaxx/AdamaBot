@@ -26,6 +26,7 @@ from adama.rules.jumps import check_coordinates
 from adama.rules.shuttles import cancel_launches_for_ship, combat_notice
 from adama.rules import stations as st
 from adama.rules.stations import destroy_or_damage_unit, find_station
+from adama.shipfiles import ship_name_problem
 
 
 def _new_id(galaxy: Galaxy, kind: str, ship: Ship) -> str:
@@ -377,6 +378,9 @@ def free_ship_name(galaxy: Galaxy, name: str, ship: Ship | None = None) -> str:
 	name = name.strip()
 	if not name:
 		raise GameError("The ship needs a name.")
+	problem = ship_name_problem(name)
+	if problem is not None:
+		raise GameError(problem)
 	if galaxy.ship_by_name(name) not in (None, ship):
 		raise GameError(f'A ship named "{name}" already exists.')
 	if galaxy.find_shuttle(name) is not None:

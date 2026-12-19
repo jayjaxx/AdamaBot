@@ -282,3 +282,13 @@ def test_unloading_keeps_ids_of_units_moved_to_other_ships():
 	galaxy.remove_ship("0100")
 	assert "0170" in galaxy.used_unit_ids
 	assert not any(id.startswith("01") and id != "0170" for id in galaxy.used_unit_ids)
+
+
+@pytest.mark.parametrize(
+	"name", ["All", " all ", "Fleet", "COMBAT", "12903", "1st Fleet"]
+)
+def test_rejects_names_isolate_reads_otherwise(name: str):
+	data = aegis()
+	data["0100"]["name"] = name
+	problems = problems_for(data)
+	assert any(p.startswith(f'0100: name "{name}"') for p in problems)

@@ -20,6 +20,29 @@ def is_coordinates(value: Any) -> bool:
 	return isinstance(value, str) and COORDINATES_PATTERN.fullmatch(value) is not None
 
 
+# Words some commands take in place of a ship's name, and what they mean there.
+RESERVED_SHIP_NAMES = {
+	"all": "every ship in /isolate and /unisolate",
+	"fleet": "every ship in /addmorale",
+	"combat": "the lockdown in /travel and /teleportplayer",
+}
+
+
+def ship_name_problem(name: str) -> str | None:
+	"""Why a ship can't have this name, if it can't: some commands take these words, or
+	coordinates, in place of a ship's name."""
+	name = name.strip()
+	meaning = RESERVED_SHIP_NAMES.get(name.casefold())
+	if meaning is not None:
+		return f'A ship can\'t be called "{name.casefold()}": it means {meaning}.'
+	if name[:1].isdigit():
+		return (
+			"A ship's name can't start with a digit, so it can't be mistaken for "
+			"coordinates."
+		)
+	return None
+
+
 @dataclass
 class ShipFile:
 	filename: str
@@ -242,6 +265,9 @@ def _check_ids(ship_id: str, body: dict[str, Any], problems: list[str]) -> list[
 
 def _check_rules(body: dict[str, Any], problems: list[str]) -> None:
 	"""Rules the schema can't express."""
+	name_problem = ship_name_problem(body["name"])
+	if name_problem is not None:
+		problems.append(f'name "{body["name"]}": {name_problem}')
 	rations = body["ration_levels"]
 	if rations["none"] != {"food": 0, "water": 0}:
 		problems.append("ration_levels.none must always consume 0 food and 0 water")

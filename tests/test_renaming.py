@@ -360,3 +360,16 @@ def test_ship_save_command_sends_the_file(tmp_path):
 	assert "Lucky Break" in held
 	assert file.filename == "aegis.json" and private
 	assert "99" in warning and "/loadship" in warning
+
+
+def test_ships_cant_have_reserved_names_or_start_with_a_digit():
+	g = galaxy()
+	aegis = g.ships[AEGIS]
+	for name in ("all", "ALL", "Fleet", "combat", "12903", "7th Heaven"):
+		with pytest.raises(GameError, match="called|digit"):
+			editing.rename_ship(g, aegis, name)
+		with pytest.raises(GameError, match="called|digit"):
+			editing.conjure_ship(g, name, "12903")
+	assert aegis.name == "Aegis"
+	editing.rename_ship(g, aegis, "Allison")  # only "all" itself is refused
+	assert aegis.name == "Allison"
