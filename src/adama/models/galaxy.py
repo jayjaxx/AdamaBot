@@ -89,7 +89,9 @@ class DiscordState:
 	fleet_status_message_ids: list[int] = field(default_factory=list)
 	# The fleet record posted at /endgame, which #fleet-status refreshes leave alone.
 	fleet_record_message_ids: list[int] = field(default_factory=list)
-	# How many of its messages have been posted.
+	# Its messages as first written, so a retry posts the rest unchanged even if
+	# players were renamed or left in between, and how many have been posted.
+	fleet_record_chunks: list[str] = field(default_factory=list)
 	fleet_record_posted: int = 0
 
 	def channels_deleted(self, ship_id: str) -> bool:
@@ -112,6 +114,7 @@ class DiscordState:
 			"pda_categories": list(self.pda_categories),
 			"fleet_status_message_ids": list(self.fleet_status_message_ids),
 			"fleet_record_message_ids": list(self.fleet_record_message_ids),
+			"fleet_record_chunks": list(self.fleet_record_chunks),
 			"fleet_record_posted": self.fleet_record_posted,
 		}
 
@@ -131,6 +134,7 @@ class DiscordState:
 			pda_categories=list(data["pda_categories"]),
 			fleet_status_message_ids=list(data["fleet_status_message_ids"]),
 			fleet_record_message_ids=list(data.get("fleet_record_message_ids", [])),
+			fleet_record_chunks=list(data.get("fleet_record_chunks", [])),
 			fleet_record_posted=data.get("fleet_record_posted", 0),
 		)
 

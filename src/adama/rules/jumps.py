@@ -225,7 +225,7 @@ def _leave_commanders_behind(galaxy: Galaxy, ship: Ship, origin: str) -> list[Pl
 
 
 def move_ship(galaxy: Galaxy, ship: Ship, destination: str, reason: str) -> ShipMoved:
-	"""Moves a ship with everything aboard it. Shared by jumps and /ship teleport."""
+	"""Moves a ship with everything aboard it. Shared by jumps and /teleportship."""
 	moved = ShipMoved(cancel_launches_for_ship(galaxy, ship, reason))
 	origin = ship.coordinates
 	leaving = galaxy.coordinates.get(origin)
@@ -311,7 +311,7 @@ def complete_jump(galaxy: Galaxy, jump: Jump) -> ShipMoved | None:
 
 
 def teleport_ship(galaxy: Galaxy, ship: Ship, coordinates: str) -> ShipMoved:
-	"""/ship teleport: no fuel and no Jump Drive needed."""
+	"""/teleportship: no fuel and no Jump Drive needed."""
 	coordinates = check_coordinates(coordinates)
 	if ship.coordinates == coordinates:
 		raise GameError(f"The {ship.name} is already at {coordinates}.")

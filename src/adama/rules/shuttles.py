@@ -267,7 +267,7 @@ def shuttle_named(galaxy: Galaxy, name: str) -> tuple[Ship, Shuttle]:
 
 
 def teleport_shuttle(galaxy: Galaxy, name: str, destination: Ship) -> list[Notice]:
-	"""/shuttle teleport: moves a shuttle and its cargo, ignoring every restriction."""
+	"""/teleportshuttle: moves a shuttle and its cargo, ignoring every restriction."""
 	origin, shuttle = shuttle_named(galaxy, name)
 	if origin.id == destination.id:
 		raise GameError(f"{shuttle.name} is already docked at the {destination.name}.")

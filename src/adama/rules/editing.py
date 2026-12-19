@@ -141,7 +141,7 @@ def duplicate_unit(galaxy: Galaxy, unit_id: str, destination: str) -> str:
 def teleport_unit(
 	galaxy: Galaxy, unit_id: str, destination: str
 ) -> tuple[str, list[Notice]]:
-	"""/unit teleport: moves a unit to any ship or shuttle, keeping its affiliation."""
+	"""/teleportunit: moves a unit to any ship or shuttle, keeping its affiliation."""
 	holder, unit = find_unit(galaxy, unit_id)
 	units, where, _ = _unit_destination(galaxy, destination)
 	if units is holder:
@@ -221,7 +221,7 @@ def rename_station(galaxy: Galaxy, station_id: str, name: str) -> str:
 	old = station.name
 	station.rename(name)
 	text = f"`{station.id}` {old} is now called {name}."
-	if station.original_name and name != station.original_name:
+	if station.original_name:
 		text += f" It still works as a {station.original_name}."
 	else:
 		text += _how_to_move_there(galaxy, ship, station)

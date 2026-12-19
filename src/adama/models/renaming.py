@@ -23,7 +23,9 @@ class Renamable:
 
 	def rename(self, name: str) -> None:
 		"""Anything without special rules just takes the new name, and any rules that
-		go with it (so a mistyped "Sickbey" can be put right)."""
+		go with it (so a mistyped "Sickbey" can be put right). Renamed back to its rules'
+		name, in any case, it has no other name to remember."""
 		special = self.rules_name.casefold() in self.SPECIAL_NAMES
-		self.original_name = self.rules_name if special else ""
+		same = name.casefold() == self.rules_name.casefold()
+		self.original_name = self.rules_name if special and not same else ""
 		self.name = name

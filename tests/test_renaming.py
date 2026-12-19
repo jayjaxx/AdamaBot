@@ -117,6 +117,11 @@ def test_stations_keep_or_gain_special_rules():
 	other = editing.conjure_station(g, ship, "Bar")
 	editing.rename_station(g, other.id, "Casino")
 	assert other.original_name == "" and other.rules_name == "Casino"
+	# Only the case changed, or back to its own name: nothing else to remember.
+	for name in ("sickbay", "Infirmary", "SICKBAY"):
+		text = editing.rename_station(g, sickbay.id, name)
+	assert sickbay.original_name == "" and sickbay.name == "SICKBAY"
+	assert "still works" not in text and ship.has_station("sickbay")
 
 
 def test_renamed_prisoner_labour_still_cant_be_played():

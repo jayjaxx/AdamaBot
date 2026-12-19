@@ -11,6 +11,8 @@ from dataclasses import dataclass
 TEXT = "text"
 VOICE = "voice"
 STAGE = "stage"
+# A forum, or a text channel if the server can't have forums.
+FORUM = "forum"
 
 # Who can see a permanent channel before players are given individual permissions.
 CONTROL_ONLY = "control"  # control role only
@@ -80,7 +82,7 @@ CHANNELS = [
 		CONTROL_COMMANDS, "control-commands", TEXT, CAT_CONTROL, CONTROL_ONLY, True
 	),
 	ChannelSpec(CONTROL_CHAT, "control-chat", TEXT, CAT_CONTROL, CONTROL_ONLY, True),
-	ChannelSpec(CONTROL_NOTES, "control-notes", TEXT, CAT_CONTROL, CONTROL_ONLY, True),
+	ChannelSpec(CONTROL_NOTES, "control-notes", FORUM, CAT_CONTROL, CONTROL_ONLY, True),
 	ChannelSpec(VC_CONTROL, "Control", VOICE, CAT_CONTROL, CONTROL_ONLY, True),
 	*[
 		ChannelSpec(
@@ -144,7 +146,7 @@ CATEGORY_CHANNEL_LIMIT = 50
 # Discord's limit on channels per server, categories included.
 SERVER_CHANNEL_LIMIT = 500
 
-# Ship channel kinds, as made by /conjureship.
+# Ship channel kinds, as made by /ship conjure.
 SHIP_CATEGORY = "category"
 SHIP_HANGAR = "hangar"
 SHIP_BRIDGE = "bridge"

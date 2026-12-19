@@ -822,7 +822,7 @@ def test_safemode_covers_everything_a_new_game_deletes(monkeypatch):
 	class Clearable(_Archivable):
 		position = 0
 
-		async def clone(self, *, reason):
+		async def clone(self, *, category, reason):
 			copy = _Archivable(self.id + 1000, self.name)
 			guild.made[copy.id] = copy
 			return copy
@@ -1304,12 +1304,13 @@ def test_fetching_channels_skips_kinds_discord_py_does_not_know():
 
 	class Http:
 		async def get_all_guild_channels(self, guild_id):
-			kinds = enumerate((0, 2, 4, 20, 15), start=1)
+			kinds = enumerate((0, 2, 4, 20, 16, 15), start=1)
 			return [channel(id, type) for id, type in kinds]
 
 	guild = SimpleNamespace(id=1, _state=SimpleNamespace(http=Http()))
 	found = asyncio.run(ops.fetch_channels(guild))
-	assert list(found) == [1, 2, 3]
+	assert list(found) == [1, 2, 3, 6]
+	assert isinstance(found[6], discord.ForumChannel)
 	assert isinstance(found[1], discord.TextChannel)
 	assert isinstance(found[2], discord.VoiceChannel)
 	for c in found.values():
@@ -1870,3 +1871,51 @@ def test_loadship_adds_a_ship_to_a_running_game(monkeypatch):
 	with pytest.raises(UserError, match="already loaded"):
 		asyncio.run(cog.loadship.callback(cog, interaction, file))
 	assert len(g.ships) == 2
+
+
+class _Forum(_Channel, discord.ForumChannel):
+	overwrites = category = None  # plain attributes, not Discord's properties
+
+
+def test_control_notes_becomes_a_forum_or_stays_text(monkeypatch):
+	from dataclasses import replace
+
+	from adama.config import RolesConfig
+
+	async def nothing(*args):
+		return None
+
+	monkeypatch.setattr(ops, "grant_gm_commands", nothing)
+	monkeypatch.setattr(ch, "CATEGORIES", [])
+	spec = replace(ch.SPECS[ch.CONTROL_NOTES], category=None)
+	monkeypatch.setattr(ch, "CHANNELS", [spec])
+	monkeypatch.setattr(ops, "_no_forums", set())
+	roles = RolesConfig()
+	for forums in (True, False):
+		guild, g = _Guild(), Galaxy(1)
+		guild.id, guild.name = 1, "Galactica"
+		guild.get_role = lambda id: None
+		names = [roles.CONTROL, *ops.office_role_names(roles)]
+		guild.roles = [SimpleNamespace(name=name) for name in names]
+		old = _text_channel(70, "control-notes")
+		old.position = 3
+		guild.channels, guild.made = [old], {70: old}
+		g.discord.channels[ch.CONTROL_NOTES] = 70
+		tries = []
+
+		async def create_forum(name, **kwargs):
+			tries.append(name)
+			if not forums:
+				raise discord.HTTPException(SimpleNamespace(status=400, reason=""), "")
+			forum = _Forum(71, name)
+			guild.channels.append(forum)
+			guild.made[71] = forum
+			return forum
+
+		guild.create_forum = create_forum
+		for _ in range(2):
+			asyncio.run(ops.ensure_server(guild, g, roles))
+		# Made once, then reused; without forums the text channel stays, tried once.
+		assert tries == ["control-notes"]
+		assert g.discord.channels[ch.CONTROL_NOTES] == (71 if forums else 70)
+		assert not old.deleted

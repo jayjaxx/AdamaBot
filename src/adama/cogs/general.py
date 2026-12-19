@@ -108,7 +108,7 @@ class GeneralCommands(commands.Cog):
 
 	@app_commands.command(
 		name="status",
-		description="Show your ship (hangar, bridge or pregame channel), one station (bridge, pregame) or you (PDA)",
+		description="Show your ship (hangar, bridge, pregame), one station (bridge, pregame), the brig or you (PDA)",
 	)
 	@app_commands.describe(
 		station="On a bridge or pregame channel: one station, what it does and its damage effect"

@@ -118,6 +118,12 @@ async def _create(
 	kwargs: dict = {"overwrites": overwrites} if overwrites is not None else {}
 	if kind == "category":
 		return await guild.create_category(name, **kwargs)
+	if kind == ch.FORUM:
+		try:
+			return await guild.create_forum(name, category=category, **kwargs)
+		except discord.HTTPException:
+			logger.info("Could not create forum %s; using a text channel", name)
+		return await guild.create_text_channel(name, category=category, **kwargs)
 	if kind == ch.TEXT:
 		return await guild.create_text_channel(name, category=category, **kwargs)
 	if kind == ch.STAGE:
@@ -131,10 +137,16 @@ async def _create(
 	return await guild.create_voice_channel(name, category=category, **kwargs)
 
 
+# Servers where Discord refused a forum this run, so a text channel stands in.
+_no_forums: set[int] = set()
+
+
 def _matches(channel: GuildChannel, kind: str) -> bool:
 	return {
 		"category": isinstance(channel, discord.CategoryChannel),
 		ch.TEXT: isinstance(channel, discord.TextChannel),
+		# A text channel stands in where the server can't have forums.
+		ch.FORUM: isinstance(channel, (discord.ForumChannel, discord.TextChannel)),
 		ch.VOICE: isinstance(channel, (discord.VoiceChannel, discord.StageChannel)),
 		ch.STAGE: isinstance(channel, (discord.VoiceChannel, discord.StageChannel)),
 	}[kind]
@@ -142,7 +154,7 @@ def _matches(channel: GuildChannel, kind: str) -> bool:
 
 def _normalise(name: str, kind: str) -> str:
 	# Discord lowercases text channel names and replaces spaces with hyphens.
-	return name.lower().replace(" ", "-") if kind == ch.TEXT else name
+	return name.lower().replace(" ", "-") if kind in (ch.TEXT, ch.FORUM) else name
 
 
 async def grant_gm_commands(role: discord.Role) -> None:
@@ -202,6 +214,40 @@ async def ensure_server(
 			if existing is not None and spec.visibility == ch.PUBLIC_POST:
 				# The server's own channel, which may have been hidden.
 				await _close_to_everyone(guild, existing, spec.visibility)
+		if (
+			existing is not None
+			and spec.kind == ch.FORUM
+			and not isinstance(existing, discord.ForumChannel)
+		):
+			# A text channel from before it was a forum, or from a server that couldn't
+			# have forums then: try a forum again, leaving the text channel as it is.
+			forum = next(
+				(
+					c
+					for c in guild.channels
+					if c.name == _normalise(spec.name, spec.kind)
+					and isinstance(c, discord.ForumChannel)
+					and not is_archived(c)
+				),
+				None,
+			)
+			if forum is None and guild.id not in _no_forums:
+				try:
+					forum = await guild.create_forum(
+						spec.name,
+						category=existing.category,
+						overwrites=existing.overwrites,
+						position=existing.position,
+						reason="ADAMA: #control-notes is a forum now",
+					)
+					logger.info("Created forum #%s in %s", spec.name, guild.name)
+				except discord.HTTPException:
+					_no_forums.add(guild.id)
+					logger.info(
+						"%s can't have forums: keeping #%s", guild.name, spec.name
+					)
+			if forum is not None:
+				existing = forum
 		if existing is None:
 			category: discord.CategoryChannel | None = None
 			overwrites: dict | None = _overwrites(guild, spec.visibility, control)
@@ -416,10 +462,18 @@ async def clear_channel(
 	"""Empties a channel by replacing it with a copy (much faster than deleting messages)."""
 	channel = get_channel(guild, galaxy, key)
 	if not isinstance(
-		channel, (discord.TextChannel, discord.VoiceChannel, discord.StageChannel)
+		channel,
+		(
+			discord.TextChannel,
+			discord.ForumChannel,
+			discord.VoiceChannel,
+			discord.StageChannel,
+		),
 	):
 		return
-	copy = await channel.clone(reason="ADAMA: clearing for a new game")
+	copy = await channel.clone(
+		category=channel.category, reason="ADAMA: clearing for a new game"
+	)
 	await copy.edit(position=channel.position)
 	await _remove(channel, archive, "ADAMA: clearing for a new game")
 	galaxy.discord.channels[key] = copy.id
@@ -593,7 +647,7 @@ async def create_ship_channels(
 	*,
 	adopt_pregame: bool = True,
 ) -> discord.TextChannel | None:
-	"""Creates the ship's category, channels, VCs and crew role, as /conjureship does.
+	"""Creates the ship's category, channels, VCs and crew role, as /ship conjure does.
 	`role_id` is a crew role to reuse (as /ship restore does) if it still exists.
 
 	Before the game, an existing pregame channel for the ship is moved in and used
@@ -1198,16 +1252,21 @@ async def post_fleet_record(guild: discord.Guild, galaxy: Galaxy) -> None:
 		return
 	channel = get_text(guild, galaxy, ch.FLEET_STATUS)
 	state = galaxy.discord
+	if not state.fleet_record_chunks:
+		state.fleet_record_chunks = _fleet_record_chunks(guild, galaxy)
+	for chunk in state.fleet_record_chunks[state.fleet_record_posted :]:
+		message = await channel.send(chunk, allowed_mentions=NO_MENTIONS)
+		state.fleet_record_message_ids.append(message.id)
+		state.fleet_record_posted += 1
+
+
+def _fleet_record_chunks(guild: discord.Guild, galaxy: Galaxy) -> list[str]:
 	parts = [
 		f"# Fleet record\nThe fleet at the end of each turn, and what happened "
 		f"during it ({len(galaxy.history)} turns).",
 		*galaxy.history,
 	]
-	chunks = [c for text in parts for c in split_message(with_names(guild, text))]
-	for chunk in chunks[state.fleet_record_posted :]:
-		message = await channel.send(chunk, allowed_mentions=NO_MENTIONS)
-		state.fleet_record_message_ids.append(message.id)
-		state.fleet_record_posted += 1
+	return [c for text in parts for c in split_message(with_names(guild, text))]
 
 
 # Pregame lobby
@@ -2033,6 +2092,7 @@ CHANNEL_CLASSES: dict[int, Any] = {
 	discord.ChannelType.voice.value: discord.VoiceChannel,
 	discord.ChannelType.stage_voice.value: discord.StageChannel,
 	discord.ChannelType.category.value: discord.CategoryChannel,
+	discord.ChannelType.forum.value: discord.ForumChannel,
 }
 
 

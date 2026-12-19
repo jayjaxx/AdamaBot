@@ -114,3 +114,19 @@ def test_the_record_names_players(monkeypatch):
 	guild = SimpleNamespace(get_member=lambda id: member if id == 5 else None)
 	asyncio.run(ops.post_fleet_record(guild, g))
 	assert "**@Starbuck** died" in channel.sent[1]
+
+
+def test_a_retry_posts_the_record_as_first_written(monkeypatch):
+	g = galaxy()
+	g.history = ["# Turn 1\n- <@5> died (Aegis).", "# Turn 2\n- <@5> was brigged."]
+	channel = _Channel(fail_at=2)
+	monkeypatch.setattr(ops, "get_text", lambda *_: channel)
+	member = SimpleNamespace(id=5, display_name="Starbuck")
+	guild = SimpleNamespace(get_member=lambda id: member if id == 5 else None)
+	with pytest.raises(RuntimeError):
+		asyncio.run(ops.post_fleet_record(guild, g))
+	again = Galaxy.from_dict(1, g.to_dict(), g.ships, g.players)
+	channel.fail_at = None
+	gone = SimpleNamespace(get_member=lambda id: None)  # Starbuck left in between
+	asyncio.run(ops.post_fleet_record(gone, again))
+	assert "**@Starbuck** was brigged" in channel.sent[2]

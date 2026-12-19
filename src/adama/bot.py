@@ -32,7 +32,7 @@ BRIGGED_COMMANDS = {"status", "roll", "control", "help"}
 DEAD_COMMANDS = {"control", "help"}
 # After /endgame, for everyone (control included). /endgame itself (control only) can
 # be run again to retry channels Discord wouldn't open.
-ENDED_COMMANDS = {"status", "control", "endgame"} | STARTING_GAMES_COMMANDS
+ENDED_COMMANDS = {"status", "control", "help", "endgame"} | STARTING_GAMES_COMMANDS
 # Commands that work in any channel (DMs, VCs and channels ADAMA didn't make
 # included) and in any game state. Dead, brigged and destroyed-ship rules still apply.
 ANYWHERE_COMMANDS = {"roll"}
