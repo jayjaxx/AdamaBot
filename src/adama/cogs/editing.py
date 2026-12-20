@@ -12,7 +12,7 @@ from adama.cogs._shared import choices, ship_named
 from adama.models.galaxy import Galaxy
 from adama.models.resources import RESOURCE_NAMES
 from adama.models.ship import DISTANCES, RATION_LEVELS
-from adama.perms import UserError, control_only
+from adama.perms import UserError, control_only, is_gm
 from adama.rules import Notice
 from adama.rules import editing
 from adama.rules import stations as st_rules
@@ -507,6 +507,40 @@ class EditingCommands(commands.Cog):
 		async with self.galaxies.lock(interaction.guild.id):
 			galaxy = self.galaxy(interaction)
 			text = editing.set_combat_ship(ship_named(galaxy, ship_name), combat)
+			await self.finish(interaction, galaxy, [], text)
+
+	@ship.command(
+		name="primarycontroller",
+		description="Set, clear or show who's pinged on a ship's damage, morale rolls and cards played",
+	)
+	@app_commands.describe(
+		controller="Leave out (and clear) to see the current one",
+		clear="Remove the ship's primary controller",
+	)
+	@app_commands.autocomplete(ship_name=ship_autocomplete)
+	@control_only()
+	async def ship_primarycontroller(
+		self,
+		interaction: discord.Interaction,
+		ship_name: str,
+		controller: discord.Member | None = None,
+		clear: bool = False,
+	):
+		assert interaction.guild is not None
+		if controller is not None and clear:
+			raise UserError("Give a controller or clear, not both.")
+		if controller is not None and not is_gm(controller, self.roles):
+			raise UserError(f"{controller.mention} doesn't have the control role.")
+		async with self.galaxies.lock(interaction.guild.id):
+			galaxy = self.galaxy(interaction)
+			target = ship_named(galaxy, ship_name)
+			if controller is None and not clear:
+				text = editing.primary_controller_text(target)
+				await reply(interaction, text, ephemeral=True)
+				return
+			text = editing.set_primary_controller(
+				target, controller.id if controller else 0
+			)
 			await self.finish(interaction, galaxy, [], text)
 
 	@ship.command(

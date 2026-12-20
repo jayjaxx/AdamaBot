@@ -509,6 +509,31 @@ def set_combat_ship(ship: Ship, combat: bool) -> str:
 	return f"The {ship.name} is {'now' if combat else 'no longer'} a combat ship."
 
 
+def set_primary_controller(ship: Ship, user_id: int) -> str:
+	"""/ship primarycontroller: user_id 0 clears it."""
+	if not user_id:
+		if not ship.primary_controller:
+			raise GameError(f"The {ship.name} has no primary controller.")
+		ship.primary_controller = 0
+		return f"The {ship.name} no longer has a primary controller."
+	if ship.primary_controller == user_id:
+		raise GameError(
+			f"<@{user_id}> is already the {ship.name}'s primary controller."
+		)
+	ship.primary_controller = user_id
+	return (
+		f"<@{user_id}> is now the {ship.name}'s primary controller: they're pinged in "
+		"#control-calls when one of its stations is damaged, when it makes its morale "
+		"roll and when an action card is played aboard."
+	)
+
+
+def primary_controller_text(ship: Ship) -> str:
+	if not ship.primary_controller:
+		return f"The {ship.name} has no primary controller."
+	return f"The {ship.name}'s primary controller is <@{ship.primary_controller}>."
+
+
 def set_depot(ship: Ship, depot: bool) -> str:
 	if ship.depot == depot:
 		raise GameError(f"The {ship.name} is {'already' if depot else 'not'} a depot.")

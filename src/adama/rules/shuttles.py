@@ -18,7 +18,7 @@ from adama.rules import (
 from adama.rules.players import mention
 from adama.rules.resources import docked_shuttle
 
-LAUNCH_SECONDS = 20
+LAUNCH_SECONDS = 5
 
 
 def launch_by(galaxy: Galaxy, player: Player) -> Launch | None:

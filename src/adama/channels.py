@@ -36,6 +36,8 @@ VC_PREGAME = "vc_pregame"
 FLEET_STATUS = "fleet_status"
 CONTROL_COMMANDS = "control_commands"
 CONTROL_CHAT = "control_chat"
+# Calls to control and ADAMA's other automatic alerts; #control-chat is for people.
+CONTROL_CALLS = "control_calls"
 CONTROL_NOTES = "control_notes"
 VC_CONTROL = "vc_control"
 LAWS = "laws"
@@ -82,6 +84,7 @@ CHANNELS = [
 		CONTROL_COMMANDS, "control-commands", TEXT, CAT_CONTROL, CONTROL_ONLY, True
 	),
 	ChannelSpec(CONTROL_CHAT, "control-chat", TEXT, CAT_CONTROL, CONTROL_ONLY, True),
+	ChannelSpec(CONTROL_CALLS, "control-calls", TEXT, CAT_CONTROL, CONTROL_ONLY, True),
 	ChannelSpec(CONTROL_NOTES, "control-notes", FORUM, CAT_CONTROL, CONTROL_ONLY, True),
 	ChannelSpec(VC_CONTROL, "Control", VOICE, CAT_CONTROL, CONTROL_ONLY, True),
 	*[
@@ -98,7 +101,8 @@ CHANNELS = [
 	ChannelSpec(LAWS, "laws", TEXT, CAT_FLEET, cleared_on_init=True),
 	ChannelSpec(SECRET_LAWS, "secret-laws", TEXT, CAT_FLEET, cleared_on_init=True),
 	ChannelSpec(COUNCIL_NOTES, "council-notes", TEXT, CAT_FLEET, cleared_on_init=True),
-	ChannelSpec(NEWSCASTS, "newscasts", TEXT, CAT_FLEET, cleared_on_init=True),
+	# Anyone on the server can read the news, in the game or not.
+	ChannelSpec(NEWSCASTS, "newscasts", TEXT, CAT_FLEET, PUBLIC_READ, True),
 	ChannelSpec(TABLOID, "tabloid", TEXT, CAT_FLEET, PUBLIC_POST, True),
 	ChannelSpec(
 		CONTROL_BROADCASTS, "control-broadcasts", TEXT, CAT_FLEET, cleared_on_init=True

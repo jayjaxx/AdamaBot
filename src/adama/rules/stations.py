@@ -440,6 +440,8 @@ def damage(galaxy: Galaxy, target: str, rng: random.Random) -> tuple[str, list[N
 	if hurt:
 		text += "\nUnits used there this turn: " + "; ".join(hurt) + "."
 	notices = [Notice(BRIDGE, text, ship.id)]
+	# The ship's primary controller is pinged on the call, or on its own message.
+	primary = ship.primary_controller
 	if station.alert_gm_on_damage:
 		notices.append(
 			Notice(
@@ -447,6 +449,16 @@ def damage(galaxy: Galaxy, target: str, rng: random.Random) -> tuple[str, list[N
 				f"`{station.id}` {station.name} on the {ship.name} was damaged: {station.damaged_description}",
 				claim=True,
 				links=((BRIDGE, ship.id),),
+				user=primary,
+			)
+		)
+	elif primary:
+		notices.append(
+			Notice(
+				CONTROL,
+				f"`{station.id}` {station.name} on the {ship.name} was damaged.",
+				links=((BRIDGE, ship.id),),
+				user=primary,
 			)
 		)
 	return f"Damaged `{station.id}` {station.name} on the {ship.name}.", notices

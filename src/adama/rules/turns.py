@@ -185,7 +185,13 @@ def morale_roll(
 	if riot_text:
 		lines.append(riot_text)
 	notices.insert(0, Notice(BRIDGE, "\n".join(lines), ship.id))
-	notices.append(Notice(CONTROL, f"{ship.name} morale roll: {result.summary()}."))
+	notices.append(
+		Notice(
+			CONTROL,
+			f"{ship.name} morale roll: {result.summary()}.",
+			user=ship.primary_controller,
+		)
+	)
 	return result, notices
 
 
@@ -253,6 +259,7 @@ def end_turn(galaxy: Galaxy, rng: random.Random | None = None) -> EndTurn:
 			BROADCAST,
 			f"**Turn {galaxy.turn_number} has ended.** Ships with a passive income or "
 			f"loss should alert control. {START_OF_TURN_BROADCAST}",
+			everyone=True,
 		)
 	)
 	galaxy.late_activations.clear()
@@ -386,5 +393,6 @@ def team_phase() -> list[Notice]:
 		Notice(
 			BROADCAST,
 			"**The team phase has started.** Everyone should return to their ships.",
+			everyone=True,
 		)
 	]

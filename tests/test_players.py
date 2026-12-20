@@ -92,7 +92,7 @@ def test_start_game_creates_players_from_roles():
 	assert four.first_responder
 	assert galaxy.started and galaxy.turn_number == 1
 	assert any(n.target == CONTROL and "<@2>" in n.text for n in notices)
-	assert any(n.target == BROADCAST for n in notices)
+	assert any(n.target == BROADCAST and n.everyone for n in notices)
 	# Every ship has a Jump Drive, so every bridge gets a start-of-turn reminder.
 	assert sum(1 for n in notices if n.target == "bridge") == 11
 
@@ -1690,9 +1690,9 @@ def test_summoning_control_from_your_pda_leaves_a_copy_there(monkeypatch):
 	pda.send = hangar.send = send
 	g.discord.pdas = {1: 50}
 
-	def summon(user, channel, message):
+	def summon(user, channel, message, controller="all"):
 		interaction = SimpleNamespace(guild=guild, user=_Holder(user), channel=channel)
-		asyncio.run(cog.control.callback(cog, interaction, message))
+		asyncio.run(cog.control.callback(cog, interaction, controller, message))
 
 	summon(1, pda, "Can I bribe them?")
 	summon(1, pda, None)
@@ -1704,6 +1704,11 @@ def test_summoning_control_from_your_pda_leaves_a_copy_there(monkeypatch):
 	summon(1, hangar, "Help")
 	summon(2, pda, "Help")
 	assert len(copies) == 2 and len(calls) == 4
+	# A controller must be picked: "all", or one from the list.
+	for missing in ("", "  ", "Bob"):
+		with pytest.raises(UserError, match="(?i)pick a controller"):
+			summon(1, pda, "Help", missing)
+	assert len(calls) == 4
 
 
 def test_combat_notices_ping_first_responders():
@@ -1983,3 +1988,122 @@ def test_ship_delete_keeps_the_pregame_channel_and_restore_reuses_it(monkeypatch
 	assert not pregame.deleted and "player" not in pregame.overwrites
 	assert pregame.overwrites[guild.default_role].view_channel is False
 	assert "0100" not in g.discord.ship_channels
+
+
+def test_everyone_notices_mention_everyone():
+	from adama.rules import Notice
+
+	guild, g = _Guild(), Galaxy(1)
+	guild.get_member = lambda id: None
+	hangar = _text_channel(71, "hangar")
+	guild.made = {71: hangar}
+	g.ships["0100"] = Ship(id="0100", name="Aegis", coordinates="12903")
+	g.discord.ship_channels["0100"] = {ch.SHIP_HANGAR: 71}
+	sent = []
+
+	async def send(text, *, allowed_mentions):
+		sent.append((text, allowed_mentions.everyone))
+
+	hangar.send = send
+	notice = Notice(HANGAR, "12903 is in lockdown.", "0100", everyone=True)
+	asyncio.run(ops.post_notices(guild, g, [notice]))
+	assert sent == [("@everyone 12903 is in lockdown.", True)]
+
+
+def test_user_notices_ping_that_user_in_control_calls(monkeypatch):
+	from adama.rules import CONTROL, Notice
+
+	guild, g = _Guild(), Galaxy(1)
+	guild.id = 1
+	guild.get_member = {7: SimpleNamespace(id=7, display_name="Starbuck")}.get
+
+	class _Chat(_Text):
+		members: list = []  # a plain attribute, not Discord's property
+
+	chat = _Chat(80, "control-calls")
+	guild.made = {80: chat}
+	g.discord.channels[ch.CONTROL_CALLS] = 80
+	sent, calls = [], []
+
+	async def send(text, *, allowed_mentions):
+		sent.append((text, allowed_mentions.users))
+
+	async def send_call(chat, galaxy, text, *, allowed_mentions, pinged):
+		calls.append((text, pinged))
+
+	chat.send = send
+	monkeypatch.setattr(ops, "send_call", send_call)
+	notices = [
+		Notice(CONTROL, "<@7> damaged it.", user=7),
+		Notice(CONTROL, "Call.", claim=True, user=7),
+		Notice(CONTROL, "Both.", ping=True, claim=True, user=7),
+	]
+	control = SimpleNamespace(id=2, name=ROLES.CONTROL, mention="<@&2>")
+	guild.roles = [control]
+	asyncio.run(ops.post_notices(guild, g, notices, ROLES))
+	[(text, users)] = sent
+	assert text == "<@7> <@7> damaged it." and [u.id for u in users] == [7]
+	assert calls == [("<@7> Call.", 7), ("<@&2> <@7> Both.", 7)]
+
+
+def test_role_group_notices_mention_every_crew_role_or_councillors():
+	from adama.rules import COUNCILLORS, CREWS, HANGAR, Notice
+
+	guild, g = _Guild(), Galaxy(1)
+	guild.get_member = lambda id: None
+	crews = [SimpleNamespace(id=n, name="Crew", mention=f"<@&{n}>") for n in (11, 12)]
+	councillor = SimpleNamespace(id=13, name=ROLES.COUNCILLOR, mention="<@&13>")
+	guild.roles = [*crews, councillor]
+	hangar = _text_channel(71, "hangar")
+	guild.made = {71: hangar}
+	g.discord.ship_channels = {
+		"0100": {ch.SHIP_HANGAR: 71, ch.SHIP_ROLE: 11},
+		"0200": {ch.SHIP_ROLE: 12},
+	}
+	sent = []
+
+	async def send(text, *, allowed_mentions):
+		sent.append((text, allowed_mentions.roles))
+
+	hangar.send = send
+	notices = [
+		Notice(HANGAR, "Lockdown.", "0100", roles=CREWS),
+		Notice(HANGAR, "Council.", "0100", roles=COUNCILLORS),
+	]
+	asyncio.run(ops.post_notices(guild, g, notices, ROLES))
+	assert sent == [
+		("<@&11> <@&12> Lockdown.", crews),
+		("<@&13> Council.", [councillor]),
+	]
+
+
+def test_newscasts_is_opened_to_everyone_unless_the_game_ended(monkeypatch):
+	from adama.config import RolesConfig
+	from adama.models.galaxy import STATE_ENDED
+
+	async def nothing(*args):
+		return None
+
+	monkeypatch.setattr(ops, "grant_gm_commands", nothing)
+	monkeypatch.setattr(ch, "CATEGORIES", [ch.SPECS[ch.CAT_FLEET]])
+	monkeypatch.setattr(ch, "CHANNELS", [ch.SPECS[ch.NEWSCASTS]])
+	guild, g = _Guild(), Galaxy(1)
+	guild.get_role = lambda id: None
+	roles = RolesConfig()
+	names = [roles.CONTROL, *ops.office_role_names(roles)]
+	guild.roles = [SimpleNamespace(name=name) for name in names]
+	fleet = _Category(60, "Fleet")
+	news = _text_channel(70, "newscasts")
+	hidden = discord.PermissionOverwrite(view_channel=False)
+	news.overwrites = {guild.default_role: hidden}
+	news.overwrites_for = news.overwrites.get
+	guild.channels, guild.made = [fleet, news], {60: fleet, 70: news}
+	g.discord.channels = {ch.CAT_FLEET: 60, ch.NEWSCASTS: 70}
+	g.state = STATE_ENDED  # /endgame opened it: left alone
+	asyncio.run(ops.ensure_server(guild, g, roles))
+	assert news.overwrites[guild.default_role] == hidden
+	g.state = "in progress"
+	asyncio.run(ops.ensure_server(guild, g, roles))
+	public = news.overwrites[guild.default_role]
+	assert public.view_channel and public.read_message_history
+	assert not public.send_messages

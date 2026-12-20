@@ -476,7 +476,7 @@ class GameCommands(commands.Cog):
 			)
 			return
 		galaxy = self.galaxy(interaction)
-		chat = ops.get_text(guild, galaxy, ch.CONTROL_CHAT)
+		chat = ops.get_text(guild, galaxy, ch.CONTROL_CALLS)
 		await ops.send_call(
 			chat,
 			galaxy,
@@ -682,7 +682,7 @@ class GameCommands(commands.Cog):
 		player = galaxy.player_by_user(payload.user.id) if galaxy.started else None
 		if guild is None or player is None:
 			return
-		chat = ops.get_channel(guild, galaxy, ch.CONTROL_CHAT)
+		chat = ops.get_channel(guild, galaxy, ch.CONTROL_CALLS)
 		if isinstance(chat, discord.TextChannel):
 			await ops.send_call(
 				chat,
@@ -701,7 +701,7 @@ class GameCommands(commands.Cog):
 			return
 		async with self.galaxies.lock(member.guild.id):
 			await ops.restore_player(member.guild, galaxy, player, self.roles)
-		chat = ops.get_channel(member.guild, galaxy, ch.CONTROL_CHAT)
+		chat = ops.get_channel(member.guild, galaxy, ch.CONTROL_CALLS)
 		if isinstance(chat, discord.TextChannel):
 			await chat.send(
 				f"{plain_name(member)} rejoined the server: their roles and channels have "
@@ -829,7 +829,7 @@ class GameCommands(commands.Cog):
 		self, guild: discord.Guild, galaxy: Galaxy, text: str
 	) -> None:
 		"""A claimable alert about people waiting in the pregame lobby."""
-		chat = ops.get_channel(guild, galaxy, ch.CONTROL_CHAT)
+		chat = ops.get_channel(guild, galaxy, ch.CONTROL_CALLS)
 		if not isinstance(chat, discord.TextChannel):
 			return
 		pregame = ops.get_channel(guild, galaxy, ch.PREGAME_CHAT)
@@ -859,7 +859,7 @@ class GameCommands(commands.Cog):
 				await ops.remove_from_lobby(guild, galaxy, member)
 				roles = [role.name for role in member.roles if not role.is_default()]
 				if roles:
-					chat = ops.get_channel(guild, galaxy, ch.CONTROL_CHAT)
+					chat = ops.get_channel(guild, galaxy, ch.CONTROL_CALLS)
 					if isinstance(chat, discord.TextChannel):
 						await chat.send(
 							f"{plain_name(member)} has left the pregame lobby. Their roles: {', '.join(roles)}.",

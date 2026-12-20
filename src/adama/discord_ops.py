@@ -28,6 +28,8 @@ from adama.rules import (
 	COMBAT,
 	CONTROL,
 	COUNCIL,
+	COUNCILLORS,
+	CREWS,
 	HANGAR,
 	PDA,
 	Notice,
@@ -248,6 +250,15 @@ async def ensure_server(
 					)
 			if forum is not None:
 				existing = forum
+		if (
+			existing is not None
+			and spec.visibility == ch.PUBLIC_READ
+			and spec.category is not None
+			and ch.SPECS[spec.category].visibility != ch.SERVER_DEFAULT
+			and galaxy.state != STATE_ENDED  # /endgame opened it to posting
+		):
+			# A game channel made public after it was created (e.g. #newscasts).
+			await _close_to_everyone(guild, existing, spec.visibility)
 		if existing is None:
 			category: discord.CategoryChannel | None = None
 			overwrites: dict | None = _overwrites(guild, spec.visibility, control)
@@ -1697,6 +1708,22 @@ async def sync_crew_roles(guild: discord.Guild, galaxy: Galaxy, player: Player) 
 			await member.remove_roles(role, reason="ADAMA: crew")
 
 
+def _role_group(
+	guild: discord.Guild, galaxy: Galaxy, group: str, roles: RolesConfig | None
+) -> list[discord.Role]:
+	"""The roles a Notice.roles group means (see Notice)."""
+	if group == CREWS:
+		found = [
+			guild.get_role(created.get(ch.SHIP_ROLE, 0))
+			for created in galaxy.discord.ship_channels.values()
+		]
+		return [role for role in found if role is not None]
+	if group == COUNCILLORS and roles is not None:
+		councillor = discord.utils.get(guild.roles, name=roles.COUNCILLOR)
+		return [councillor] if councillor else []
+	return []
+
+
 async def post_notices(
 	guild: discord.Guild,
 	galaxy: Galaxy,
@@ -1712,7 +1739,7 @@ async def post_notices(
 	responders = (
 		discord.utils.get(guild.roles, name=roles.FIRST_RESPONDER) if roles else None
 	)
-	Queued = tuple[str, discord.AllowedMentions, bool]
+	Queued = tuple[str, discord.AllowedMentions, bool, int | None]
 	queues: dict[int, tuple[discord.TextChannel, list[Queued]]] = {}
 	for notice in notices:
 		channel = _notice_channel(guild, galaxy, notice)
@@ -1720,7 +1747,32 @@ async def post_notices(
 			text, mentions = notice.text + link_line(guild, galaxy, notice), NO_MENTIONS
 			owner = galaxy.players.get(notice.id) if notice.target == PDA else None
 			pinged_role = responders if notice.target == COMBAT else control
-			if notice.ping and owner is not None:
+			pinged = owner.discord_user_id if notice.ping and owner else None
+			if notice.everyone:
+				text = f"@everyone {text}"
+				mentions = discord.AllowedMentions(
+					everyone=True, users=False, roles=False
+				)
+			elif notice.roles:
+				group = _role_group(guild, galaxy, notice.roles, roles)
+				if group:
+					text = " ".join(r.mention for r in group) + f" {text}"
+					mentions = discord.AllowedMentions(
+						roles=group, users=False, everyone=False
+					)
+			elif notice.user:
+				# With `ping`, the role is pinged too.
+				pinged = notice.user
+				role = pinged_role if notice.ping else None
+				text = f"<@{pinged}> {text}"
+				if role is not None:
+					text = f"{role.mention} {text}"
+				mentions = discord.AllowedMentions(
+					users=[discord.Object(pinged)],
+					roles=[role] if role else False,
+					everyone=False,
+				)
+			elif notice.ping and owner is not None:
 				text = f"<@{owner.discord_user_id}> {text}"
 				mentions = discord.AllowedMentions(
 					users=[discord.Object(owner.discord_user_id)],
@@ -1736,13 +1788,17 @@ async def post_notices(
 				# send_call does this itself.
 				if not notice.claim:
 					text = for_control(
-						guild, galaxy, text, channel.members, claim=False
+						guild,
+						galaxy,
+						text,
+						channel.members,
+						pinged=pinged,
+						claim=False,
 					)
 			else:
-				pinged = owner.discord_user_id if notice.ping and owner else None
 				text = with_names(guild, text, pinged=pinged)
 			queues.setdefault(channel.id, (channel, []))[1].append(
-				(text, mentions, notice.claim)
+				(text, mentions, notice.claim, pinged)
 			)
 		else:
 			logger.warning(
@@ -1753,9 +1809,11 @@ async def post_notices(
 			)
 
 	async def post_in_order(channel: discord.TextChannel, texts: list[Queued]) -> None:
-		for text, mentions, claim in texts:
+		for text, mentions, claim, pinged in texts:
 			if claim:
-				await send_call(channel, galaxy, text, allowed_mentions=mentions)
+				await send_call(
+					channel, galaxy, text, allowed_mentions=mentions, pinged=pinged
+				)
 			else:
 				await send_long(channel, text, allowed_mentions=mentions)
 
@@ -1776,7 +1834,7 @@ async def send_call(
 	allowed_mentions: discord.AllowedMentions = NO_MENTIONS,
 	pinged: int | None = None,
 ) -> None:
-	"""Posts a call in #control-chat and salutes it. A long one takes several messages:
+	"""Posts a call in #control-calls and salutes it. A long one takes several messages:
 	the last is the one to salute, so it repeats any PDA link from the others."""
 	guild = chat.guild
 	full = for_control(guild, galaxy, text, chat.members, pinged=pinged)
@@ -1869,7 +1927,7 @@ def target_channel(
 		player = galaxy.players.get(id)
 		return guild.get_channel(player.pda_channel_id or 0) if player else None
 	if target == CONTROL:
-		return get_channel(guild, galaxy, ch.CONTROL_CHAT)
+		return get_channel(guild, galaxy, ch.CONTROL_CALLS)
 	if target == BROADCAST:
 		return get_channel(guild, galaxy, ch.CONTROL_BROADCASTS)
 	if target == BRIG:

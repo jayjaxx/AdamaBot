@@ -141,7 +141,8 @@ class PlayerCommands(commands.Cog):
 		await reply(interaction, text, ephemeral=True)
 
 	async def note_autocomplete(self, interaction: discord.Interaction, current: str):
-		"""The players aboard the user's ship (control: every living player)."""
+		"""The players aboard ships at the user's coordinates (control: every living
+		player)."""
 		guild = interaction.guild
 		assert guild is not None
 		galaxy = self.galaxies.get(guild.id)
@@ -151,10 +152,12 @@ class PlayerCommands(commands.Cog):
 		elif sender is None or sender.location in ("", LOCATION_COMBAT, "brig"):
 			targets = []
 		else:
+			here = current_ship(galaxy, sender)
+			ships = {s.id for s in galaxy.ships_at(here.coordinates)} if here else set()
 			targets = [
 				p
 				for p in galaxy.players.values()
-				if p.location == sender.location and p.id != sender.id and not p.dead
+				if p.location in ships and p.id != sender.id and not p.dead
 			]
 
 		def name(p: Player) -> str:
@@ -166,10 +169,11 @@ class PlayerCommands(commands.Cog):
 	@app_commands.command(
 		name="note",
 		extras=WHERE_SHIP_OR_PDA,
-		description="Send a private note to a player aboard your ship (it arrives in their PDA)",
+		description="Send a private note to a player aboard a ship at your coordinates (to their PDA)",
 	)
 	@app_commands.describe(
-		player="A player aboard your ship", message="What the note says"
+		player="A player aboard a ship at your coordinates",
+		message="What the note says",
 	)
 	@app_commands.autocomplete(player=note_autocomplete)
 	async def note(

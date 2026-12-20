@@ -14,6 +14,8 @@ from adama.rules import (
 	COMBAT,
 	CONTROL,
 	COUNCIL,
+	COUNCILLORS,
+	CREWS,
 	HANGAR,
 	PDA,
 	GameError,
@@ -171,8 +173,8 @@ def lockdown(
 	alert = f"**{coordinates} is in lockdown.** Nobody can travel between ships until it ends."
 	for ship in ships:
 		change.notices += [
-			Notice(HANGAR, alert, ship.id),
-			Notice(BRIDGE, alert, ship.id),
+			Notice(HANGAR, alert, ship.id, roles=CREWS),
+			Notice(BRIDGE, alert, ship.id, roles=CREWS),
 		]
 		if ship.jumping:  # its countdown started before the lockdown
 			change.notices += combat_notice(
@@ -181,7 +183,7 @@ def lockdown(
 				f"The {ship.name} is already preparing to jump away.",
 			)
 	if galaxy.council_chambers_ship in {ship.id for ship in ships}:
-		change.notices.append(Notice(COUNCIL, alert))
+		change.notices.append(Notice(COUNCIL, alert, roles=COUNCILLORS))
 	commanders = commanding_crew(galaxy, coords)
 	for player in _merge(first_responders_at(galaxy, coordinates), commanders):
 		text = (
@@ -199,6 +201,7 @@ def lockdown(
 		Notice(
 			CONTROL,
 			f"{coordinates} is in lockdown, commanded by the {commanding.name}.",
+			ping=True,
 		)
 	)
 	report = readiness_report(galaxy, coordinates, commanders)
@@ -297,19 +300,25 @@ def end_lockdown(galaxy: Galaxy, coordinates: str | None) -> CombatChange:
 				+ "; ".join(unplaced)
 				+ "."
 			)
-		if len(alert) > 1:
-			change.notices.append(
-				Notice(CONTROL, " ".join(alert), claim=True, links=tuple(called))
+		# Always pings control; a call to take only if players need placing.
+		change.notices.append(
+			Notice(
+				CONTROL,
+				" ".join(alert),
+				ping=True,
+				claim=len(alert) > 1,
+				links=tuple(called),
 			)
+		)
 		ended_text = f"The lockdown at {coords.coordinates} has ended."
 		here = galaxy.ships_at(coords.coordinates)
 		for ship in here:
 			change.notices += [
-				Notice(HANGAR, ended_text, ship.id),
-				Notice(BRIDGE, ended_text, ship.id),
+				Notice(HANGAR, ended_text, ship.id, roles=CREWS),
+				Notice(BRIDGE, ended_text, ship.id, roles=CREWS),
 			]
 		if galaxy.council_chambers_ship in {ship.id for ship in here}:
-			change.notices.append(Notice(COUNCIL, ended_text))
+			change.notices.append(Notice(COUNCIL, ended_text, roles=COUNCILLORS))
 		change.resync = _merge(change.resync, returned, commanders)
 	change.resync = _merge(change.resync, observers(galaxy))
 	return change

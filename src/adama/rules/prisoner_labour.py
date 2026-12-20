@@ -1,6 +1,7 @@
 """The Vulcan's Prisoner Labour cards: untrained crew that any player can hold and use
-for one station a turn. At /endturn a card that worked returns to the Vulcan (the
-Warden's ship) and rolls 1d6: on a 1 the station it worked riots."""
+for one station a turn. At /endturn every card returns to the Vulcan (the Warden's
+ship), used or not, from players and other ships alike; a card that worked rolls 1d6,
+and on a 1 the station it worked riots."""
 
 import random
 
@@ -66,9 +67,46 @@ def _station(galaxy: Galaxy, station_id: str) -> tuple[Ship, Station] | None:
 	return None
 
 
-def end_of_turn(galaxy: Galaxy, rng: random.Random) -> list[Notice]:
-	"""Every card that worked this turn goes back to the Vulcan and rolls for a riot."""
+def _return_unused(galaxy: Galaxy) -> list[Notice]:
+	"""Cards that didn't work this turn go back to their ship too, from anyone."""
 	notices: list[Notice] = []
+	stuck: list[str] = []
+	holders: list[Player | Ship] = [*galaxy.players.values(), *galaxy.ships.values()]
+	for holder in holders:
+		for card in [c for c in holder.action_cards.values() if is_labour(c)]:
+			if card.id in galaxy.prisoner_labour:
+				continue  # it worked: end_of_turn has dealt with it
+			warden = galaxy.ships.get(card.affiliation)
+			if holder is warden:
+				continue
+			if warden is None or warden.destroyed:
+				stuck.append(label(card))
+				continue
+			del holder.action_cards[card.id]
+			card.exhausted = False
+			warden.action_cards[card.id] = card
+			if isinstance(holder, Player):
+				notices.append(
+					Notice(
+						PDA,
+						f"{label(card)} has returned to the {warden.name}.",
+						holder.id,
+					)
+				)
+	if stuck:
+		notices.append(
+			Notice(
+				CONTROL,
+				f"{', '.join(stuck)} couldn't return to their ship, which is gone: "
+				"they stay where they are.",
+			)
+		)
+	return notices
+
+
+def end_of_turn(galaxy: Galaxy, rng: random.Random) -> list[Notice]:
+	"""Every card goes back to the Vulcan; those that worked this turn roll for a riot."""
+	notices = _return_unused(galaxy)
 	for card_id, station_id in sorted(galaxy.prisoner_labour.items()):
 		holder = _holder(galaxy, card_id)
 		if holder is None:

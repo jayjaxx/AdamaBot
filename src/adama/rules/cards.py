@@ -102,7 +102,8 @@ def give(galaxy: Galaxy, player: Player, card_id: str, target: Player) -> list[N
 def play(
 	galaxy: Galaxy, player: Player, card_id: str, notes: str | None
 ) -> list[Notice]:
-	"""/playcard: alerts (and pings) control. Single-use cards are destroyed; once-per-turn
+	"""/playcard: alerts control, pinging the primary controller of the player's ship
+	(all of control if it has none). Single-use cards are destroyed; once-per-turn
 	cards are exhausted until /endturn."""
 	card = _in_hand(player, card_id)
 	if card.has_rules_of(PRISONER_LABOUR):
@@ -129,8 +130,17 @@ def play(
 		result = "You can use it again next turn."
 	else:
 		result = "You keep it."
+	primary = here.primary_controller if here else 0
 	return [
-		Notice(CONTROL, alert, ping=True, claim=True, links=((PDA, player.id),)),
+		Notice(
+			CONTROL,
+			alert,
+			# The primary controller of the ship it's played on, or all of control.
+			ping=primary == 0,
+			claim=True,
+			links=((PDA, player.id),),
+			user=primary,
+		),
 		Notice(
 			PDA,
 			f"You played **{card.name}**. Control has been alerted. {result}",

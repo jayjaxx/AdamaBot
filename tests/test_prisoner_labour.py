@@ -80,11 +80,16 @@ def test_used_cards_return_to_the_vulcan_and_may_riot():
 	assert g.prisoner_labour == {}
 
 
-def test_unused_cards_stay_and_quiet_prisoners_dont_riot():
+def test_unused_cards_return_too_and_quiet_prisoners_dont_riot():
 	g = galaxy()
 	player = holding_labour(g)
-	assert labour.end_of_turn(g, Dice()) == []  # not used: nothing happens
-	assert CARD in player.action_cards
+	other = "0945"  # left on another ship
+	g.ships[AEGIS].action_cards[other] = g.ships[VULCAN].action_cards.pop(other)
+	notices = labour.end_of_turn(g, Dice())  # unused: back without a roll
+	assert [(n.target, n.id) for n in notices] == [(PDA, player.id)]
+	assert CARD not in player.action_cards and other not in g.ships[AEGIS].action_cards
+	assert {CARD, other} <= set(g.ships[VULCAN].action_cards)
+	player.action_cards[CARD] = g.ships[VULCAN].action_cards.pop(CARD)
 	work(g, player, "0129")
 	g.ships[AEGIS].morale_rolled_this_turn = True
 	for ship in g.ships.values():

@@ -105,6 +105,9 @@ class Ship(Renamable):
 	morale_level: int = 10
 	morale_rolled_this_turn: bool = False
 	damage_taken_this_turn: int = 0
+	# The controller's Discord user ID (0 for none), pinged in #control-calls when one of
+	# its stations is damaged, on its morale roll and when a card is played aboard.
+	primary_controller: int = 0
 	morale_roll_modifiers: MoraleRollModifiers = field(
 		default_factory=MoraleRollModifiers
 	)
@@ -173,6 +176,11 @@ class Ship(Renamable):
 				id: card.to_dict() for id, card in self.action_cards.items()
 			},
 			**({"original_name": self.original_name} if self.original_name else {}),
+			**(
+				{"primary_controller": self.primary_controller}
+				if self.primary_controller
+				else {}
+			),
 		}
 
 	def to_file_dict(self) -> dict[str, Any]:
@@ -219,4 +227,5 @@ class Ship(Renamable):
 				for id, c in data["action_cards"].items()
 			},
 			original_name=data.get("original_name", ""),
+			primary_controller=data.get("primary_controller", 0),
 		)

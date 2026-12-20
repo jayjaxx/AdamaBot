@@ -69,6 +69,10 @@ def stations_matching(ship: Ship, wanted: str) -> list[Station]:
 	return found
 
 
+# /control's option for pinging every controller.
+ALL_CONTROLLERS = "all"
+
+
 class GeneralCommands(commands.Cog):
 	def __init__(self, bot: AdamaBot):
 		self.bot = bot
@@ -236,7 +240,7 @@ class GeneralCommands(commands.Cog):
 	async def controller_autocomplete(
 		self, interaction: discord.Interaction, current: str
 	):
-		"""The members who hold the control role."""
+		"""Every controller ("all"), then the members who hold the control role."""
 		guild = interaction.guild
 		assert guild is not None
 		control = ops.get_control_role(guild, self.roles)
@@ -245,29 +249,36 @@ class GeneralCommands(commands.Cog):
 			if control
 			else []
 		)
-		return choices([(m.display_name, str(m.id)) for m in members], current)
+		return choices(
+			[("All controllers", ALL_CONTROLLERS)]
+			+ [(m.display_name, str(m.id)) for m in members],
+			current,
+		)
 
 	@app_commands.command(
-		name="control", description="Summon control, optionally with a message"
+		name="control",
+		description="Summon one controller, or all of them, optionally with a message",
 	)
 	@app_commands.describe(
+		controller='The controller to ping, or "All controllers"',
 		message="What you need",
-		controller="Ping one controller instead of all of control",
 	)
 	@app_commands.autocomplete(controller=controller_autocomplete)
 	async def control(
 		self,
 		interaction: discord.Interaction,
+		controller: str,
 		message: str | None = None,
-		controller: str | None = None,
 	):
 		guild = interaction.guild
 		assert guild is not None
 		galaxy = self.galaxy(interaction)
-		chat = ops.get_text(guild, galaxy, ch.CONTROL_CHAT)
+		chat = ops.get_text(guild, galaxy, ch.CONTROL_CALLS)
 		control = ops.get_control_role(guild, self.roles)
 		picked: discord.Member | None = None
-		if controller:
+		if not controller.strip():
+			raise UserError('Pick a controller, or "All controllers", from the list.')
+		if controller.strip().casefold() != ALL_CONTROLLERS:
 			member = (
 				guild.get_member(int(controller.strip()))
 				if controller.strip().isdigit()

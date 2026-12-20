@@ -117,6 +117,7 @@ SHIP_SCHEMA = {
 	"morale_level": MORALE,
 	"morale_rolled_this_turn": BOOL,
 	"damage_taken_this_turn": NONNEG,
+	"primary_controller": Optional(NONNEG),
 	"morale_roll_modifiers": {
 		"temp_morale_roll_modifier": INT,
 		"perm_morale_roll_modifier": INT,

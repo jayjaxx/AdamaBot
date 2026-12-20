@@ -9,7 +9,8 @@ from test_travel_rules import aboard
 from adama.access import READ_ONLY, VOICE, player_access
 from adama.models.galaxy import Launch
 from adama.models.player import LOCATION_COMBAT
-from adama.rules import BRIDGE, CONTROL, COUNCIL, HANGAR, PDA, GameError
+from adama.rules import BRIDGE, CONTROL, COUNCIL, COUNCILLORS, CREWS, HANGAR, PDA
+from adama.rules import GameError
 from adama.rules import combat
 from adama.rules import editing
 from adama.rules import jumps
@@ -41,6 +42,18 @@ def test_lockdown_stops_travel_and_summons_responders():
 	assert {n.target for n in change.notices if n.id == AEGIS} >= {HANGAR, BRIDGE}
 	assert at_aegis == {s.id for s in g.ships_at("12903")}
 	assert any(n.target == COUNCIL for n in change.notices)  # chambers on the Dione
+	shared = [
+		n
+		for n in change.notices
+		if "Nobody can travel" in n.text and n.target in (HANGAR, BRIDGE, COUNCIL)
+	]
+	assert shared and not any(n.everyone for n in change.notices)
+	assert {n.roles for n in shared if n.target != COUNCIL} == {CREWS}
+	assert [n.roles for n in shared if n.target == COUNCIL] == [COUNCILLORS]
+	[to_control] = [
+		n for n in change.notices if n.target == CONTROL and "commanded by" in n.text
+	]
+	assert to_control.ping
 	assert commander in change.resync and other not in change.resync
 	with pytest.raises(GameError, match="lockdown"):
 		pl.travel(g, pilot, "Dione")
@@ -76,6 +89,19 @@ def test_ending_lockdowns_returns_combat_players():
 
 	change = combat.end_lockdown(g, None)
 	assert any(n.target == COUNCIL for n in change.notices)
+	shared = [
+		n
+		for n in change.notices
+		if "has ended" in n.text and n.target in (HANGAR, BRIDGE, COUNCIL)
+	]
+	assert shared and not any(n.everyone for n in change.notices)
+	assert {n.roles for n in shared if n.target != COUNCIL} == {CREWS}
+	assert [n.roles for n in shared if n.target == COUNCIL] == [COUNCILLORS]
+	[to_control] = [
+		n for n in change.notices if n.target == CONTROL and "ended" in n.text
+	]
+	assert to_control.ping
+	assert not to_control.claim  # nobody to place
 	assert not coords.locked_down and change.deleted_channels == [501, 502]
 	assert coords.commanding_ship is None
 	assert responder.location == "0200" and responder in change.resync

@@ -8,7 +8,7 @@ from adama.perms import is_gm
 
 
 class ControlCalls(commands.Cog):
-	"""Calls in #control-chat: the first controller to salute one takes it."""
+	"""Calls in #control-calls: the first controller to salute one takes it."""
 
 	def __init__(self, bot: AdamaBot):
 		self.bot = bot
@@ -25,7 +25,7 @@ class ControlCalls(commands.Cog):
 		):
 			return
 		galaxy = self.galaxies.get(payload.guild_id)
-		if payload.channel_id != galaxy.discord.channels.get(ch.CONTROL_CHAT):
+		if payload.channel_id != galaxy.discord.channels.get(ch.CONTROL_CALLS):
 			return
 		guild = self.bot.get_guild(payload.guild_id)
 		if guild is None:

@@ -685,7 +685,7 @@ class ShipCommands(commands.Cog):
 					interaction,
 					galaxy,
 					result.notices,
-					"Some ships haven't rolled for morale (see #control-chat). Run /endturn again to end the turn anyway.",
+					"Some ships haven't rolled for morale (see #control-calls). Run /endturn again to end the turn anyway.",
 					fleet=False,
 				)
 				return

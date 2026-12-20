@@ -159,6 +159,7 @@ def start_game(
 		Notice(
 			BROADCAST,
 			f"**The game has started!** Turn 1 begins now. {START_OF_TURN_BROADCAST}",
+			everyone=True,
 		)
 	)
 	for ship in galaxy.ships.values():
@@ -396,9 +397,10 @@ def locate_for_control(galaxy: Galaxy, target: Player) -> str:
 def note(
 	galaxy: Galaxy, sender: Player | None, target: Player, text: str
 ) -> tuple[str, list[Notice]]:
-	"""/note: a private message to a player aboard the same ship, delivered to their
-	PDA. `sender` is None when control sends it (to anyone, anywhere). Returns the
-	sender's readback and the notice."""
+	"""/note: a private message to a player aboard any ship at the sender's
+	coordinates (lockdowns and isolation don't stop it), delivered to their PDA.
+	`sender` is None when control sends it (to anyone, anywhere). Returns the sender's
+	readback and the notice."""
 	text = text.strip()
 	if not text:
 		raise GameError("The note is empty.")
@@ -410,10 +412,20 @@ def note(
 		ship = current_ship(galaxy, sender)
 		if ship is None or sender.location in (LOCATION_BRIG, LOCATION_COMBAT):
 			raise GameError("You can only send notes while aboard a ship.")
-		if target.location != sender.location:
-			raise GameError(f"{mention(target)} isn't aboard the {ship.name}.")
+		theirs = current_ship(galaxy, target)
+		if (
+			target.location in (LOCATION_BRIG, LOCATION_COMBAT)
+			or theirs is None
+			or theirs.coordinates != ship.coordinates
+		):
+			raise GameError(
+				f"{mention(target)} isn't aboard a ship at {ship.coordinates}."
+			)
 	quoted = "\n".join(f"> {line}" for line in text.splitlines())
 	by = mention(sender) if sender else "Control"
+	sent_from = current_ship(galaxy, sender) if sender else None
+	if sent_from is not None and target.location != sent_from.id:
+		by += f" (aboard the {sent_from.name})"
 	return (
 		f"Note sent to {mention(target)}:\n{quoted}",
 		[Notice(PDA, f"**Note from {by}:**\n{quoted}", target.id, ping=True)],

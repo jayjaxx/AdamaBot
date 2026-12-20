@@ -138,7 +138,10 @@ def test_playing_cards():
 	notices = cards.play(g, p, "0141", "on the Dione")
 	assert notices[0].target == CONTROL and notices[0].ping
 	assert "on the Dione" in notices[0].text and "0141" not in p.action_cards
-	cards.play(g, p, "0140", None)
+	assert not notices[0].user  # the Aegis has no primary controller
+	g.ships["0100"].primary_controller = 7
+	notices = cards.play(g, p, "0140", None)
+	assert notices[0].user == 7 and not notices[0].ping and notices[0].claim
 	assert "0140" in p.action_cards and not kept.exhausted
 	cards.play(g, p, "0840", None)
 	assert once.exhausted
@@ -334,15 +337,21 @@ def test_moving_the_chambers_only_tells_control():
 	assert [n.target for n in change.notices] == [CONTROL]
 
 
-def test_notes_go_to_players_aboard_the_same_ship():
+def test_notes_go_to_players_aboard_ships_at_the_same_coordinates():
 	g = galaxy()
 	sender, friend = aboard(g, "0100"), aboard(g, "0100", "0002")
-	far = aboard(g, "0200", "0003")
+	far = aboard(g, "0200", "0003")  # the Dione, at the Aegis's coordinates
 	readback, [notice] = pl.note(g, sender, friend, "Meet me\nin the hangar")
 	assert notice.target == PDA and notice.id == friend.id and notice.ping
 	assert notice.text == "**Note from <@1>:**\n> Meet me\n> in the hangar"
 	assert readback.startswith("Note sent to <@2>:")
-	with pytest.raises(GameError, match="isn't aboard the Aegis"):
+	_, [notice] = pl.note(g, sender, far, "Over here")
+	assert notice.text.startswith("**Note from <@1> (aboard the Aegis):**")
+	g.ships["0200"].isolated = True  # isolation and lockdowns don't stop notes
+	g.get_or_create_coordinates("12903").locked_down = True
+	pl.note(g, sender, far, "Still here")
+	g.ships["0200"].coordinates = "55555"
+	with pytest.raises(GameError, match="isn't aboard a ship at 12903"):
 		pl.note(g, sender, far, "hi")
 	with pytest.raises(GameError, match="yourself"):
 		pl.note(g, sender, sender, "hi")

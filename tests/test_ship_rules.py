@@ -7,7 +7,7 @@ import pytest
 from adama.models import Galaxy, Player
 from adama.models.galaxy import STATE_IN_PROGRESS
 from adama.models.station import Station
-from adama.rules import BRIDGE, CONTROL, PDA, GameError
+from adama.rules import BRIDGE, BROADCAST, CONTROL, PDA, GameError
 from adama.rules import editing
 from adama.rules import resources as res
 from adama.rules import stations as st
@@ -238,6 +238,8 @@ def test_a_sickbay_heals_its_patient_at_the_end_of_the_turn():
 	for ship in g.ships.values():
 		ship.morale_rolled_this_turn = True
 	result = turns.end_turn(g)
+	assert any(n.target == BROADCAST and n.everyone for n in result.notices)
+	assert all(n.everyone for n in turns.team_phase())
 	assert not patient.damaged and not patient.exhausted and not sickbay.patients
 	healed = [n for n in result.notices if "`0170`" in n.text]
 	assert [(n.target, n.id) for n in healed] == [(BRIDGE, "0100"), (BRIDGE, "0200")]
@@ -450,9 +452,12 @@ def test_morale_roll_breakdown():
 	assert aegis.morale_rolled_this_turn
 	assert "turn 1" in g.morale_results["0100"]
 	assert notices[0].target == BRIDGE and notices[-1].target == CONTROL
+	assert not notices[-1].user  # no primary controller
 	with pytest.raises(GameError, match="already made"):
 		turns.morale_roll(g, aegis, Dice(6))
+	aegis.primary_controller = 7
 	_, notices = turns.morale_roll(g, aegis, Dice(6), force=True)
+	assert notices[-1].target == CONTROL and notices[-1].user == 7
 	assert any(n.target == CONTROL and "forced again" in n.text for n in notices)
 	assert any("(forced by control)" in n.text for n in notices if n.target == BRIDGE)
 
@@ -552,3 +557,32 @@ def test_add_morale_and_modifiers():
 	turns.add_modifier(g, None, -1, "temp")
 	assert g.ships["0200"].morale_roll_modifiers.perm == 2
 	assert g.fleet_temp_morale_roll_modifier == -1
+
+
+def test_the_primary_controller_is_pinged_when_a_station_is_damaged():
+	from adama.models.ship import Ship
+
+	g = galaxy()
+	aegis = g.ships["0100"]
+	assert "no primary controller" in editing.primary_controller_text(aegis)
+	with pytest.raises(GameError, match="no primary controller"):
+		editing.set_primary_controller(aegis, 0)
+	assert "now the Aegis" in editing.set_primary_controller(aegis, 7)
+	with pytest.raises(GameError, match="already"):
+		editing.set_primary_controller(aegis, 7)
+	assert "<@7>" in editing.primary_controller_text(aegis)
+	assert Ship.from_dict("0100", aegis.to_dict()).primary_controller == 7
+
+	plain, called = aegis.stations["0129"], aegis.stations["0127"]
+	plain.alert_gm_on_damage, called.alert_gm_on_damage = False, True
+	_, notices = st.damage(g, plain.id, Dice())
+	[ping] = [n for n in notices if n.target == CONTROL]
+	assert ping.user == 7 and not ping.claim and "was damaged" in ping.text
+	_, notices = st.damage(g, called.id, Dice())
+	[ping] = [n for n in notices if n.target == CONTROL]
+	assert ping.user == 7 and ping.claim  # one message: the call itself
+
+	assert "no longer" in editing.set_primary_controller(aegis, 0)
+	assert "primary_controller" not in aegis.to_dict()
+	_, notices = st.damage(g, "0120", Dice())
+	assert not any(n.user for n in notices)
